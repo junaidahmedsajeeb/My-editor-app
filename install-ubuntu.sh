@@ -68,7 +68,6 @@ npm run build
 
 if [ ! -f "$APP_DIR/.env" ]; then
   cat << EOF > "$APP_DIR/.env"
-NODE_ENV=production
 PORT=3000
 APP_URL="http://${SERVER_IP}"
 EOF
