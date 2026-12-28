@@ -104,7 +104,7 @@ export function Timeline({
             title="Convert normal video into smart Hook-Benefit-CTA ad cuts"
           >
             {autocutBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5 text-[#FF8A6B]" />}
-            Smart Ad Auto-Cut
+            Auto-Cut
           </button>
           <button
             type="button"
@@ -148,7 +148,7 @@ export function Timeline({
             className="h-8 px-3 flex items-center gap-1.5 hover:text-white text-left transition-colors"
           >
             <Type className="w-3 h-3 shrink-0" />
-            Captions
+            Subtitles
           </button>
           <button
             type="button"
@@ -156,7 +156,7 @@ export function Timeline({
             className="h-8 px-3 flex items-center gap-1.5 hover:text-white text-left transition-colors"
           >
             <Mic className="w-3 h-3 shrink-0" />
-            Voice-Over
+            Voice
           </button>
           <button
             type="button"

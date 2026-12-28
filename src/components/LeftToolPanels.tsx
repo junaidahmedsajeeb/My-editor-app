@@ -93,6 +93,7 @@ interface LeftToolPanelsProps {
   onSaveCustomFilter: (name: string) => void;
   onUpdateVoice: (patch: Partial<EditorState["voice"]>) => void;
   onApplyExtractedAudio: (preset: ExtractedAudioPreset) => void;
+  onSyncTranscriptToSubtitles: (scriptOverride?: string) => void;
   onGenerateVoiceover: () => Promise<void>;
   voiceGenerating: boolean;
   voiceError: string | null;
@@ -189,6 +190,7 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
   const [starDeliveryMode, setStarDeliveryMode] = useState<StarDeliveryMode>("auto");
   const [starOutputFormat, setStarOutputFormat] = useState<StarOutputFormat>("mp3");
   const [showStarDetails, setShowStarDetails] = useState(false);
+  const [showAdvancedAudio, setShowAdvancedAudio] = useState(false);
   const [newDictTerm, setNewDictTerm] = useState("");
   const [newDictPron, setNewDictPron] = useState("");
 
@@ -219,8 +221,8 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
       rec.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
-        const file = new File([blob], "my-voice-sample.webm", { type: blob.type });
-        void props.onAnalyzeVoiceSample(file, false);
+        const file = new File([blob], "my-voice-recording.webm", { type: blob.type });
+        void props.onAnalyzeVoiceSample(file, true);
       };
       mediaRecorderRef.current = rec;
       rec.start();
@@ -773,7 +775,16 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
     return (
       <div className="p-4 space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-white font-display">Voice &amp; Bass Studio</h2>
+          <h2 className="text-sm font-semibold text-white font-display">Audio &amp; Voice</h2>
+          <label className="flex items-center gap-1.5 text-[11px] text-[#8E95A2] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={state.voice.enabled}
+              onChange={(e) => props.onUpdateVoice({ enabled: e.target.checked })}
+              className="accent-[#15C2B8]"
+            />
+            Voice On
+          </label>
         </div>
 
         {/* Sub-tab switch */}
@@ -785,7 +796,7 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
               audioTab === "voice" ? "bg-[#1E222B] text-white" : "text-[#8E95A2] hover:text-white"
             }`}
           >
-            Voice-Over
+            My Voice
           </button>
           <button
             type="button"
@@ -794,12 +805,250 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
               audioTab === "music" ? "bg-[#1E222B] text-white" : "text-[#8E95A2] hover:text-white"
             }`}
           >
-            Music &amp; Bass EQ
+            Music &amp; EQ
           </button>
         </div>
 
         {audioTab === "voice" ? (
-          <div className="space-y-4">
+          <div className="space-y-3.5">
+            {/* 1. UPLOADED VOICE (EXACT ORIGINAL — ZERO CHANGES) */}
+            <div className="p-3.5 rounded-lg bg-[#0C0D10] border border-[#15C2B8]/55 space-y-3">
+              <div className="space-y-0.5">
+                <div className="text-xs font-semibold text-white">Your Voice · Exact Original</div>
+                <p className="text-[11px] text-[#8E95A2] leading-snug">
+                  Upload or record your audio. Pitch, tone, and voice stay 100% unchanged for your transcript &amp; subtitles.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={props.voiceAnalyzing}
+                  onClick={() => voiceInputRef.current?.click()}
+                  className="py-2 px-3 rounded-md bg-[#15C2B8] hover:bg-[#12afa6] disabled:opacity-60 text-[11px] font-semibold text-[#0C0D10] flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  {props.voiceAnalyzing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                  Upload Audio
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleToggleMicRecord()}
+                  className={`py-2 px-3 rounded-md text-[11px] font-medium flex items-center justify-center gap-1.5 border transition-colors ${
+                    recordingSample
+                      ? "bg-[#FF5C35] border-[#FF5C35] text-white"
+                      : "bg-white/6 hover:bg-white/12 border-white/12 text-white"
+                  }`}
+                >
+                  <Mic className="w-3.5 h-3.5" />
+                  {recordingSample ? "Stop Rec" : "Record"}
+                </button>
+                <input
+                  ref={voiceInputRef}
+                  type="file"
+                  accept="audio/*"
+                  className="hidden"
+                  onChange={(e) => e.target.files?.[0] && void props.onAnalyzeVoiceSample(e.target.files[0], true)}
+                />
+              </div>
+
+              {/* Active Voice Track Controls */}
+              {state.voice.audioUrl && (
+                <div className="pt-2.5 border-t border-white/8 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-[#E5E7EB] font-medium truncate">
+                      {state.voice.sampleName || state.voice.toneStyle || "Active Audio Track"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={props.onToggleVoiceAudition}
+                      className="px-2.5 py-1 rounded bg-white/8 hover:bg-white/14 text-white font-medium flex items-center gap-1 shrink-0"
+                    >
+                      {props.isAuditioningVoice ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3 fill-current" />}
+                      {props.isAuditioningVoice ? "Stop" : "Play"}
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[#A3AAB7]">Playback Speed</span>
+                      <span className="font-mono tabular-nums text-[#15C2B8]">{state.voice.speed.toFixed(2)}×</span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {[
+                        { label: "0.85×", speed: 0.85 },
+                        { label: "1.0×", speed: 1.0 },
+                        { label: "1.15×", speed: 1.15 },
+                        { label: "1.25×", speed: 1.25 },
+                      ].map((sp) => (
+                        <button
+                          key={sp.label}
+                          type="button"
+                          onClick={() => props.onUpdateVoice({ speed: sp.speed, exactPassthrough: true, masterPreset: "exact_original", pitchSemitones: 0 })}
+                          className={`py-1 rounded text-[10px] font-mono font-medium border transition-colors ${
+                            Math.abs(state.voice.speed - sp.speed) < 0.02
+                              ? "bg-[#15C2B8]/20 border-[#15C2B8] text-white"
+                              : "bg-white/4 border-white/10 text-[#9CA3AF] hover:text-white"
+                          }`}
+                        >
+                          {sp.label}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="range"
+                      min={0.65}
+                      max={1.5}
+                      step={0.05}
+                      value={state.voice.speed}
+                      onChange={(e) =>
+                        props.onUpdateVoice({
+                          speed: parseFloat(e.target.value),
+                          exactPassthrough: true,
+                          masterPreset: "exact_original",
+                          pitchSemitones: 0,
+                        })
+                      }
+                      className="studio-slider"
+                    />
+                  </div>
+
+                  <SliderField
+                    label="Voice Volume"
+                    value={state.voice.volume}
+                    valueLabel={`${Math.round(state.voice.volume * 100)}%`}
+                    min={0}
+                    max={1.5}
+                    step={0.05}
+                    onChange={(volume) => props.onUpdateVoice({ volume })}
+                  />
+                </div>
+              )}
+
+              {/* Transcript -> Sync Subtitles to Exact Voice */}
+              <div className="pt-2.5 border-t border-white/8 space-y-2">
+                <div className="text-[11px] font-medium text-[#D1D5DB]">Transcript for Subtitles</div>
+                <textarea
+                  rows={3}
+                  value={state.voice.script}
+                  onChange={(e) => props.onUpdateVoice({ script: e.target.value })}
+                  placeholder="Paste or type your Bangla / English transcript here..."
+                  className="w-full px-2.5 py-2 rounded-md bg-[#13151B] border border-white/12 text-xs text-white placeholder:text-[#6E7685] leading-relaxed resize-y"
+                  style={{ fontFamily: '"Hind Siliguri", "Plus Jakarta Sans", sans-serif' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => props.onSyncTranscriptToSubtitles()}
+                  className="w-full py-2 px-3 rounded-md bg-[#FF5C35] hover:bg-[#E84D28] text-[11px] font-semibold text-white transition-colors"
+                >
+                  Sync Subtitles to My Voice
+                </button>
+              </div>
+            </div>
+
+            {/* 2. DEFAULT EXACT EXTRACTED AUDIO PRESETS */}
+            <div className="p-3 rounded-lg bg-[#0C0D10] border border-white/10 space-y-2">
+              <div className="text-xs font-semibold text-white">Default Original Audio Presets</div>
+              <p className="text-[10px] text-[#8E95A2] leading-snug">
+                Tap any saved original track to use it untouched on the timeline.
+              </p>
+              <div className="space-y-1.5 max-h-[190px] overflow-y-auto studio-scroll pr-0.5">
+                {EXTRACTED_AUDIO_PRESETS.map((item) => {
+                  const active =
+                    state.voice.extractedPresetId === item.id || state.voice.audioUrl === item.audioUrl;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => props.onApplyExtractedAudio(item)}
+                      className={`w-full px-2.5 py-2 rounded-md border text-left transition-colors flex items-center justify-between gap-2 ${
+                        active
+                          ? "bg-[#15C2B8]/15 border-[#15C2B8] text-white"
+                          : "bg-white/4 border-white/10 text-[#D1D5DB] hover:border-white/25"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold truncate">{item.name}</div>
+                        <div className="text-[10px] text-[#8E95A2] truncate">
+                          {item.banglaName} · {item.durationSec.toFixed(1)}s
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-mono text-[#15C2B8] shrink-0">
+                        {active ? "Active" : item.gender}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 3. SAVE EDITED AUDIO/VIDEO TO SERVER */}
+            <div className="p-3 rounded-lg bg-[#0C0D10] border border-white/10 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                  <Server className="w-3.5 h-3.5 text-[#F99D1C]" />
+                  Save Preset to Server
+                </span>
+                {props.serverPresetBusy && <Loader2 className="w-3 h-3 animate-spin text-[#F99D1C]" />}
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={serverPresetName}
+                  onChange={(e) => setServerPresetName(e.target.value)}
+                  placeholder="Preset name..."
+                  className="flex-1 min-w-0 px-2 py-1.5 rounded bg-[#13151B] border border-white/12 text-[11px] text-white placeholder:text-[#6E7685]"
+                />
+                <button
+                  type="button"
+                  disabled={props.serverPresetBusy}
+                  onClick={() => {
+                    const label = serverPresetName.trim() || `${state.projectName} Preset`;
+                    void props.onSavePresetToServer(label);
+                    setServerPresetName("");
+                  }}
+                  className="px-3 py-1.5 rounded bg-white/12 hover:bg-white/20 disabled:opacity-50 text-[11px] font-medium text-white whitespace-nowrap"
+                >
+                  Save
+                </button>
+              </div>
+              {props.serverPresets.length > 0 && (
+                <div className="space-y-1 pt-1 border-t border-white/8 max-h-[115px] overflow-y-auto studio-scroll">
+                  {props.serverPresets.map((sp) => (
+                    <div key={sp.id} className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => props.onLoadServerPreset(sp)}
+                        className="flex-1 min-w-0 px-2 py-1 rounded bg-white/5 hover:bg-white/12 text-left transition-colors"
+                      >
+                        <div className="text-[11px] font-medium text-white truncate">{sp.name}</div>
+                        <div className="text-[9px] text-[#8E95A2] truncate">{sp.summary}</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void props.onDeleteServerPreset(sp.id)}
+                        aria-label="Delete server preset"
+                        className="p-1 text-[#6E7685] hover:text-red-400"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* 4. COLLAPSIBLE ADVANCED STUDIO TOOLS (KEEPS UI CLEAN & CAPCUT-LIKE) */}
+            <button
+              type="button"
+              onClick={() => setShowAdvancedAudio((v) => !v)}
+              className="w-full py-2 px-3 rounded-lg bg-white/4 hover:bg-white/8 border border-white/10 text-[11px] font-medium text-[#A3AAB7] hover:text-white flex items-center justify-between transition-colors"
+            >
+              <span>Advanced Voice FX, Offline TTS &amp; Autotune</span>
+              <span className="font-mono text-[10px]">{showAdvancedAudio ? "Hide" : "Show"}</span>
+            </button>
+
+            {showAdvancedAudio && (
+              <div className="space-y-4 pt-1">
             {/* STAR MASTER VOICE V1 ENGINE */}
             <div className="p-3 rounded-lg bg-[#0C0D10] border border-[#FF5C35]/50 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -1082,144 +1331,6 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
                       </div>
                     </div>
                   )}
-                </div>
-              )}
-            </div>
-
-            {/* DEFAULT EXACT EXTRACTED AUDIO PRESETS */}
-            <div className="p-3 rounded-lg bg-[#0C0D10] border border-[#15C2B8]/45 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-white">Default Original Audio Presets</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#15C2B8]/15 text-[#15C2B8] font-medium">
-                  Exact Tone
-                </span>
-              </div>
-              <p className="text-[10px] text-[#8E95A2] leading-snug">
-                Original extracted voices from your uploaded videos with zero style or tone changes. Adjust playback speed anytime below.
-              </p>
-
-              <div className="space-y-1.5 max-h-[215px] overflow-y-auto studio-scroll pr-0.5">
-                {EXTRACTED_AUDIO_PRESETS.map((item) => {
-                  const active =
-                    state.voice.extractedPresetId === item.id || state.voice.audioUrl === item.audioUrl;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => props.onApplyExtractedAudio(item)}
-                      className={`w-full px-2.5 py-2 rounded-md border text-left transition-colors flex items-center justify-between gap-2 ${
-                        active
-                          ? "bg-[#15C2B8]/15 border-[#15C2B8] text-white"
-                          : "bg-white/4 border-white/10 text-[#D1D5DB] hover:border-white/25"
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-semibold truncate">{item.name}</div>
-                        <div className="text-[9px] text-[#8E95A2] truncate">
-                          {item.banglaName} · {item.durationSec.toFixed(1)}s
-                        </div>
-                      </div>
-                      <span className="text-[9px] font-mono text-[#15C2B8] shrink-0">
-                        {active ? "Active" : item.gender}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Quick Speed Controls (Fast / Slow without altering tone or style) */}
-              <div className="pt-2 border-t border-white/8 space-y-2">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-[#CBD1DB] font-medium">Audio Speed (Fast / Slow)</span>
-                  <span className="font-mono tabular-nums text-[#15C2B8]">
-                    {state.voice.speed.toFixed(2)}×
-                  </span>
-                </div>
-                <div className="grid grid-cols-4 gap-1">
-                  {[
-                    { label: "0.85× Slow", speed: 0.85 },
-                    { label: "1.0× Exact", speed: 1.0 },
-                    { label: "1.15× Fast", speed: 1.15 },
-                    { label: "1.25× Ad", speed: 1.25 },
-                  ].map((sp) => (
-                    <button
-                      key={sp.label}
-                      type="button"
-                      onClick={() => props.onUpdateVoice({ speed: sp.speed })}
-                      className={`py-1 rounded text-[10px] font-medium border transition-colors ${
-                        Math.abs(state.voice.speed - sp.speed) < 0.02
-                          ? "bg-[#FF5C35]/20 border-[#FF5C35] text-white"
-                          : "bg-white/4 border-white/10 text-[#9CA3AF] hover:text-white"
-                      }`}
-                    >
-                      {sp.label}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="range"
-                  min={0.65}
-                  max={1.5}
-                  step={0.05}
-                  value={state.voice.speed}
-                  onChange={(e) => props.onUpdateVoice({ speed: parseFloat(e.target.value) })}
-                  className="studio-slider"
-                />
-              </div>
-            </div>
-
-            {/* Save Current Edited Audio & Video Preset directly on Server */}
-            <div className="p-3 rounded-lg bg-[#0C0D10] border border-white/12 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                  <Server className="w-3.5 h-3.5 text-[#F99D1C]" />
-                  Save Edited Audio/Video to Server
-                </span>
-                {props.serverPresetBusy && <Loader2 className="w-3 h-3 animate-spin text-[#F99D1C]" />}
-              </div>
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={serverPresetName}
-                  onChange={(e) => setServerPresetName(e.target.value)}
-                  placeholder="Preset name (e.g. Caller Ad 1.15x)"
-                  className="flex-1 min-w-0 px-2 py-1 rounded bg-[#13151B] border border-white/12 text-[11px] text-white placeholder:text-[#6E7685]"
-                />
-                <button
-                  type="button"
-                  disabled={props.serverPresetBusy}
-                  onClick={() => {
-                    const label = serverPresetName.trim() || `${state.projectName} Preset`;
-                    void props.onSavePresetToServer(label);
-                    setServerPresetName("");
-                  }}
-                  className="px-2.5 py-1 rounded bg-[#FF5C35] hover:bg-[#E84D28] disabled:opacity-50 text-[11px] font-semibold text-white whitespace-nowrap"
-                >
-                  Save
-                </button>
-              </div>
-              {props.serverPresets.length > 0 && (
-                <div className="space-y-1 pt-1 border-t border-white/8 max-h-[115px] overflow-y-auto studio-scroll">
-                  {props.serverPresets.map((sp) => (
-                    <div key={sp.id} className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => props.onLoadServerPreset(sp)}
-                        className="flex-1 min-w-0 px-2 py-1 rounded bg-white/5 hover:bg-white/12 text-left transition-colors"
-                      >
-                        <div className="text-[11px] font-medium text-white truncate">{sp.name}</div>
-                        <div className="text-[9px] text-[#8E95A2] truncate">{sp.summary}</div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void props.onDeleteServerPreset(sp.id)}
-                        aria-label="Delete server preset"
-                        className="p-1 text-[#6E7685] hover:text-red-400"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))}
                 </div>
               )}
             </div>
@@ -1752,6 +1863,8 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
                 </div>
               );
             })()}
+              </div>
+            )}
           </div>
         ) : (
           <div className="space-y-4">
@@ -1961,7 +2074,7 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
     return (
       <div className="p-4 space-y-5">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-white font-display">Subtitles &amp; Captions</h2>
+          <h2 className="text-sm font-semibold text-white font-display">Subtitles</h2>
           <label className="flex items-center gap-1.5 text-xs text-[#CBD1DB] cursor-pointer">
             <input
               type="checkbox"
@@ -1971,6 +2084,29 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
             />
             Show
           </label>
+        </div>
+
+        {/* Auto-sync subtitles from exact voice transcript */}
+        <div className="p-3 rounded-lg bg-[#0C0D10] border border-[#15C2B8]/40 space-y-2">
+          <div className="text-xs font-semibold text-white">Transcript → Auto Subtitles</div>
+          <p className="text-[11px] text-[#8E95A2] leading-snug">
+            Paste your transcript and sync lines directly to your active voice timing without changing the voice.
+          </p>
+          <textarea
+            rows={3}
+            value={state.voice.script}
+            onChange={(e) => props.onUpdateVoice({ script: e.target.value })}
+            placeholder="Paste your Bangla or English transcript..."
+            className="w-full px-2.5 py-2 rounded-md bg-[#13151B] border border-white/12 text-xs text-white placeholder:text-[#6E7685] leading-relaxed resize-y"
+            style={{ fontFamily: '"Hind Siliguri", "Plus Jakarta Sans", sans-serif' }}
+          />
+          <button
+            type="button"
+            onClick={() => props.onSyncTranscriptToSubtitles()}
+            className="w-full py-2 px-3 rounded-md bg-[#15C2B8] hover:bg-[#12afa6] text-[11px] font-semibold text-[#0C0D10] transition-colors"
+          >
+            Split &amp; Sync to Voice
+          </button>
         </div>
 
         {/* Style selector */}
@@ -2144,7 +2280,7 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
   return (
     <div className="p-4 space-y-5">
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-white font-display">Brand Kit</h2>
+        <h2 className="text-sm font-semibold text-white font-display">Title &amp; Brand</h2>
         <button
           type="button"
           onClick={props.onSaveBrandKit}

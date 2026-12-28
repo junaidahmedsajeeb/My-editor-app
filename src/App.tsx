@@ -91,11 +91,11 @@ function loadCustomAdPresets(): AdPresetBundle[] {
 
 const TOOL_RAIL: Array<{ id: ActivePanel; label: string; icon: typeof Film }> = [
   { id: "media", label: "Media", icon: Film },
+  { id: "audio", label: "Audio", icon: AudioWaveform },
+  { id: "brand", label: "Title", icon: Palette },
+  { id: "captions", label: "Subtitles", icon: Type },
   { id: "filters", label: "Filters", icon: Sliders },
-  { id: "transitions", label: "Transitions", icon: ArrowLeftRight },
-  { id: "audio", label: "Voice & Bass", icon: AudioWaveform },
-  { id: "captions", label: "Captions", icon: Type },
-  { id: "brand", label: "Brand Kit", icon: Palette },
+  { id: "transitions", label: "Cuts", icon: ArrowLeftRight },
 ];
 
 const DEFAULT_EXTRACTED_AUDIO = EXTRACTED_AUDIO_PRESETS[0];
@@ -556,22 +556,86 @@ export default function App() {
 
   const handleUploadCustomVoice = async (file: File) => {
     const url = URL.createObjectURL(file);
-    const envelope = await extractAudioEnvelope(url);
-    setState((prev) => ({
-      ...prev,
-      voice: {
-        ...prev.voice,
-        audioUrl: url,
-        audioBase64: null,
-        envelope,
-        syncVideoToVoice: true,
-        enabled: true,
-      },
-    }));
-    showToast("Custom voice-over synced to video");
+    setVoiceAnalyzing(true);
+    setVoiceError(null);
+    try {
+      const { analysis, envelope } = await analyzeVoiceSample(url, stateRef.current.voice.language);
+      setState((prev) => ({
+        ...prev,
+        voice: {
+          ...prev.voice,
+          audioUrl: url,
+          audioBase64: null,
+          sampleAudioUrl: url,
+          sampleName: file.name,
+          extractedPresetId: null,
+          analysis,
+          envelope,
+          masterPreset: "exact_original",
+          exactPassthrough: true,
+          pitchSemitones: 0,
+          speed: 1.0,
+          warmth: 0,
+          presence: 0,
+          exciter: 0,
+          studioReverb: 0,
+          vocalDouble: 0,
+          deNoise: 0,
+          autotune: {
+            enabled: false,
+            gender: "auto",
+            scale: "commercial_pop",
+            retuneStrength: 0,
+            formantShift: 0,
+          },
+          toneStyle: `Original Voice · ${file.name}`,
+          syncVideoToVoice: true,
+          enabled: true,
+        },
+      }));
+      showToast(`Loaded exact voice "${file.name}" (${analysis.durationSeconds.toFixed(1)}s)`);
+    } catch {
+      const envelope = await extractAudioEnvelope(url);
+      setState((prev) => ({
+        ...prev,
+        voice: {
+          ...prev.voice,
+          audioUrl: url,
+          audioBase64: null,
+          sampleAudioUrl: url,
+          sampleName: file.name,
+          extractedPresetId: null,
+          envelope,
+          masterPreset: "exact_original",
+          exactPassthrough: true,
+          pitchSemitones: 0,
+          speed: 1.0,
+          warmth: 0,
+          presence: 0,
+          exciter: 0,
+          studioReverb: 0,
+          vocalDouble: 0,
+          deNoise: 0,
+          autotune: {
+            enabled: false,
+            gender: "auto",
+            scale: "commercial_pop",
+            retuneStrength: 0,
+            formantShift: 0,
+          },
+          toneStyle: `Original Voice · ${file.name}`,
+          syncVideoToVoice: true,
+          enabled: true,
+        },
+      }));
+      showToast(`Loaded exact voice "${file.name}" — zero changes applied`);
+    } finally {
+      setVoiceAnalyzing(false);
+    }
   };
 
-  const handleAnalyzeVoiceSample = async (file: File, applyDirectRecording = false) => {
+  const handleAnalyzeVoiceSample = async (file: File, applyDirectRecording = true) => {
+    // Always preserve the uploaded/recorded voice 100% unchanged — zero pitch, tone, EQ, or FX alterations.
     setVoiceAnalyzing(true);
     setVoiceError(null);
     try {
@@ -585,22 +649,114 @@ export default function App() {
           sampleName: file.name,
           analysis,
           envelope,
+          extractedPresetId: null,
+          masterPreset: "exact_original",
+          exactPassthrough: true,
+          pitchSemitones: 0,
+          speed: 1.0,
+          warmth: 0,
+          presence: 0,
+          exciter: 0,
+          studioReverb: 0,
+          vocalDouble: 0,
+          deNoise: 0,
+          autotune: {
+            enabled: false,
+            gender: "auto",
+            scale: "commercial_pop",
+            retuneStrength: 0,
+            formantShift: 0,
+          },
+          toneStyle: `Original Voice · ${file.name}`,
           syncVideoToVoice: true,
-          voiceId: analysis.recommendedVoiceId,
-          pitchSemitones: analysis.recommendedPitchSt,
-          speed: analysis.recommendedSpeed,
-          warmth: analysis.recommendedWarmth,
-          presence: analysis.recommendedPresence,
-          toneStyle: analysis.detectedToneStyle,
           ...(applyDirectRecording ? { audioUrl: sampleUrl, audioBase64: null, enabled: true } : {}),
         },
       }));
-      showToast(`Matched your voice (${analysis.fundamentalHz}Hz · ${analysis.detectedGender})`);
+      showToast(`Exact voice ready (${analysis.durationSeconds.toFixed(1)}s) — original tone preserved`);
     } catch {
       setVoiceError("Could not decode sample audio. Try an MP3, WAV, or M4A recording.");
     } finally {
       setVoiceAnalyzing(false);
     }
+  };
+
+  const handleSyncTranscriptToSubtitles = (scriptOverride?: string) => {
+    const s = stateRef.current;
+    const rawScript = (scriptOverride ?? s.voice.script).trim();
+    if (!rawScript) {
+      showToast("Enter your transcript text first");
+      return;
+    }
+
+    // Split on sentence terminators (Bangla danda ।, ?, !, ., or newlines)
+    const lines = rawScript
+      .split(/\n+|(?<=[।.!?])\s+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    const chunks: string[] = [];
+    for (const line of lines) {
+      if (line.length <= 58) {
+        chunks.push(line);
+      } else {
+        const words = line.split(/\s+/);
+        let cur = "";
+        for (const w of words) {
+          if (cur && cur.length + 1 + w.length > 48) {
+            chunks.push(cur);
+            cur = w;
+          } else {
+            cur = cur ? `${cur} ${w}` : w;
+          }
+        }
+        if (cur) chunks.push(cur);
+      }
+    }
+
+    const coverDur = s.brandKit.coverEnabled ? s.brandKit.coverDuration : 0;
+    const offset = Math.max(coverDur, s.voice.startOffset || 0);
+    const speed = Math.max(0.5, s.voice.speed || 1);
+    const rawDur =
+      s.voice.analysis?.durationSeconds ||
+      (s.voice.envelope && s.voice.envelope.length > 0 ? s.voice.envelope.length / 20 : 0) ||
+      Math.max(4, s.clips.reduce((acc, c) => acc + c.duration, 0));
+    const effectiveDur = rawDur / speed;
+    const segs = s.voice.analysis?.speechSegments ?? [];
+
+    const nextCues: SubtitleCue[] = chunks.map((text, idx) => {
+      let start: number;
+      let end: number;
+      if (segs.length === chunks.length) {
+        start = offset + segs[idx].start / speed;
+        end = offset + segs[idx].end / speed;
+      } else {
+        const slice = effectiveDur / chunks.length;
+        start = offset + idx * slice;
+        end = offset + (idx + 1) * slice;
+      }
+      const words = text.split(/\s+/).filter((w) => w.length > 2);
+      return {
+        id: `tr-sub-${Date.now()}-${idx}`,
+        start: Number(Math.max(0, start).toFixed(2)),
+        end: Number(Math.max(start + 0.4, end).toFixed(2)),
+        text,
+        highlightWord: words[Math.min(1, words.length - 1)] || undefined,
+      };
+    });
+
+    setState((prev) => ({
+      ...prev,
+      voice: {
+        ...prev.voice,
+        script: rawScript,
+      },
+      subtitleSettings: {
+        ...prev.subtitleSettings,
+        enabled: true,
+      },
+      subtitles: nextCues,
+    }));
+    showToast(`Synced ${nextCues.length} subtitle lines to your exact voice`);
   };
 
   const handleLoadCategoryPreset = (categoryId: string) => {
@@ -1651,6 +1807,7 @@ export default function App() {
             }}
             onUpdateVoice={handleUpdateVoice}
             onApplyExtractedAudio={(preset) => void handleApplyExtractedAudio(preset)}
+            onSyncTranscriptToSubtitles={handleSyncTranscriptToSubtitles}
             onGenerateVoiceover={() => synthesizeVoiceover()}
             voiceGenerating={voiceGenerating}
             voiceError={voiceError}
@@ -1951,6 +2108,7 @@ export default function App() {
                   }}
                   onUpdateVoice={handleUpdateVoice}
                   onApplyExtractedAudio={(preset) => void handleApplyExtractedAudio(preset)}
+                  onSyncTranscriptToSubtitles={handleSyncTranscriptToSubtitles}
                   onGenerateVoiceover={() => synthesizeVoiceover()}
                   voiceGenerating={voiceGenerating}
                   voiceError={voiceError}

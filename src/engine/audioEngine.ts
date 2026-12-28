@@ -493,9 +493,10 @@ export class StudioAudioEngine {
     // REAL-TIME Speed & Pitch update directly on playing AudioBufferSourceNode!
     if (this.voiceSource) {
       this.voiceSource.playbackRate.setTargetAtTime(voice.speed, now, 0.018);
-      this.voiceSource.detune.setTargetAtTime(voice.pitchSemitones * 100, now, 0.018);
+      const targetDetune = exact ? 0 : voice.pitchSemitones * 100;
+      this.voiceSource.detune.setTargetAtTime(targetDetune, now, 0.018);
       this.voiceCurrentSpeed = voice.speed;
-      this.voiceCurrentPitchSt = voice.pitchSemitones;
+      this.voiceCurrentPitchSt = exact ? 0 : voice.pitchSemitones;
     }
   }
 
@@ -835,7 +836,7 @@ export class StudioAudioEngine {
         const vSrc = offline.createBufferSource();
         vSrc.buffer = vBuf;
         vSrc.playbackRate.value = voice.speed;
-        vSrc.detune.value = voice.pitchSemitones * 100;
+        vSrc.detune.value = exact ? 0 : voice.pitchSemitones * 100;
 
         if (exact) {
           const vGain = offline.createGain();
