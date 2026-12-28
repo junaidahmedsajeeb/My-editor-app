@@ -52,7 +52,7 @@ export function AutoEditModal({ open, onClose, state, onApplyPlan }: AutoEditMod
       await onApplyPlan(data.plan as AiEditPlan, autoVoice);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to generate AI edit plan.");
+      setError(err instanceof Error ? err.message : "Failed to generate smart edit plan.");
     } finally {
       setLoading(false);
     }
@@ -66,7 +66,7 @@ export function AutoEditModal({ open, onClose, state, onApplyPlan }: AutoEditMod
       >
         <div className="px-6 py-4 border-b border-white/8 flex items-center justify-between">
           <div>
-            <h2 className="text-base font-semibold text-white font-display">AI Auto-Edit Director</h2>
+            <h2 className="text-base font-semibold text-white font-display">Smart Auto-Edit Director</h2>
             <p className="text-xs text-[#8E95A2] mt-0.5">
               Builds transitions, color grade, script, captions, and soundtrack for your product.
             </p>
@@ -148,7 +148,7 @@ export function AutoEditModal({ open, onClose, state, onApplyPlan }: AutoEditMod
               onChange={(e) => setAutoVoice(e.target.checked)}
               className="accent-[#FF5C35] w-4 h-4 rounded"
             />
-            <span>Also generate matching AI voice-over right after planning</span>
+            <span>Also generate matching offline voice-over right after planning</span>
           </label>
 
           {error && (
@@ -403,7 +403,7 @@ const INSTALL_STEPS = [
     title: "Manual upgrade on Ubuntu 20.04 (Node 20 + Free Bangla TTS + FFmpeg MP4 + PM2)",
     cmd: `# 1. Upgrade Node 20 LTS, Bangla fonts, FFmpeg & standalone edge-tts
 sudo apt remove -y nodejs npm libnode64 nodejs-doc libnode-dev
-sudo apt install -y ffmpeg fonts-noto-core fonts-beng
+sudo apt install -y ffmpeg espeak-ng fonts-noto-core fonts-beng
 curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
 sudo apt install -y nodejs && sudo npm install -g pm2
 curl -LsSf https://astral.sh/uv/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"

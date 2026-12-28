@@ -287,7 +287,7 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
           </div>
           {props.autocutInsights && (
             <div className="px-2 py-1.5 rounded bg-[#161922] border border-white/8 text-[10px] text-[#D1D5DB] leading-snug">
-              <span className="text-[#15C2B8] font-semibold">AI Analysis:</span> {props.autocutInsights.note}
+              <span className="text-[#15C2B8] font-semibold">Smart Analysis:</span> {props.autocutInsights.note}
             </div>
           )}
         </div>
@@ -715,7 +715,7 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
     return (
       <div className="p-4 space-y-5">
         <div>
-          <h2 className="text-sm font-semibold text-white font-display">AI Transitions</h2>
+          <h2 className="text-sm font-semibold text-white font-display">Transitions</h2>
           <p className="text-[11px] text-[#8E95A2] mt-1">
             Editing cut after: <span className="text-white">{selectedClip?.name ?? "Clip 1"}</span>
           </p>
@@ -808,7 +808,7 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
                   STAR MASTER VOICE V1
                 </span>
                 <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#FF5C35]/15 text-[#FF8A6B]">
-                  {props.starVoiceProfile?.ttsVoice ?? "Kore"} · Locked
+                  {props.starVoiceProfile?.ttsVoice ?? "bn-BD-NabanitaNeural"} · Offline
                 </span>
               </div>
               <p className="text-[10px] text-[#8E95A2] leading-snug">

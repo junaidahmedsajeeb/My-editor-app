@@ -743,8 +743,7 @@ export default function App() {
   const handleUpdateVoice = (patch: Partial<EditorState["voice"]>) => {
     const prevVoice = stateRef.current.voice;
     const nextVoiceId = patch.voiceId ?? prevVoice.voiceId;
-    const isFreeVoice = nextVoiceId.startsWith("bn-") || nextVoiceId.startsWith("en-US-");
-    const nextEngine = patch.engine ?? (patch.voiceId ? (isFreeVoice ? "free_local" : "gemini") : prevVoice.engine);
+    const nextEngine: EditorState["voice"]["engine"] = "free_local";
     const nextLanguage = patch.language ?? (patch.voiceId ? (nextVoiceId.startsWith("bn-") ? "bn-BD" : "en-US") : prevVoice.language);
     const nextVoice: EditorState["voice"] = {
       ...prevVoice,
@@ -910,7 +909,6 @@ export default function App() {
     const musicTrack = BUILT_IN_TRACKS.find((t) => t.id === plan.musicTrackId) ?? BUILT_IN_TRACKS[1];
     const coverDur = state.brandKit.coverEnabled ? state.brandKit.coverDuration : 0;
     const isBanglaPlan = plan.voiceId.startsWith("bn-");
-    const isFreeVoice = isBanglaPlan || plan.voiceId.startsWith("en-US-");
     const banglaFonts = new Set(["Hind Siliguri", "Anek Bangla", "Noto Sans Bengali", "Tiro Bangla"]);
 
     setState((prev) => ({
@@ -941,7 +939,7 @@ export default function App() {
         ...prev.voice,
         script: plan.voiceoverScript || prev.voice.script,
         voiceId: plan.voiceId || prev.voice.voiceId,
-        engine: isFreeVoice ? "free_local" : "gemini",
+        engine: "free_local",
         language: isBanglaPlan ? "bn-BD" : "en-US",
         toneStyle: plan.voiceToneStyle || prev.voice.toneStyle,
       },
@@ -1349,7 +1347,7 @@ export default function App() {
         ...stateRef.current.voice,
         voiceId: "bn-bd-nabanita-luxe",
         language: isEnglish ? "en-US" : "bn-BD",
-        engine: "gemini",
+        engine: "free_local",
         toneStyle: `${record.voice_profile} · ${record.detected_delivery_mode}`,
         script: record.script || record.title,
         audioUrl: record.audio_url,
@@ -1443,8 +1441,8 @@ export default function App() {
         title: params.title,
         script: params.script || params.title,
         voice_profile: data.voice_profile || "STAR_MASTER_VOICE_V1",
-        tts_model: data.tts_model || "gemini-3.8-flash-tts",
-        tts_voice: data.tts_voice || "Kore",
+        tts_model: data.tts_model || "offline-neural-bn-bd",
+        tts_voice: data.tts_voice || "bn-BD-NabanitaNeural",
         detected_language: data.detected_language || "bn-BD",
         detected_delivery_mode: data.detected_delivery_mode || "commercial",
         output_format: params.output_format,
@@ -1805,7 +1803,7 @@ export default function App() {
               className="flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white/8 text-[11px] font-medium text-white shrink-0 whitespace-nowrap"
             >
               <Sparkles className="w-3 h-3 text-[#FF8A6B]" />
-              AI Edit
+              Auto Edit
             </button>
             <button
               type="button"

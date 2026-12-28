@@ -55,14 +55,9 @@ export type VoiceId =
   | "bn-IN-TanishaaNeural"
   | "bn-IN-BashkarNeural"
   | "en-US-AriaNeural"
-  | "en-US-GuyNeural"
-  | "Kore"
-  | "Zephyr"
-  | "Puck"
-  | "Charon"
-  | "Fenrir";
+  | "en-US-GuyNeural";
 
-export type VoiceEngine = "free_local" | "gemini";
+export type VoiceEngine = "free_local";
 
 export type ScriptLanguage = "bn-BD" | "en-US";
 

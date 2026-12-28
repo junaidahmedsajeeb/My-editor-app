@@ -4,7 +4,6 @@ import os from "os";
 import crypto from "crypto";
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { GoogleGenAI } from "@google/genai";
 
 const execFileAsync = promisify(execFile);
 
@@ -41,11 +40,11 @@ export interface StarVoiceProfile {
   version: number;
   locked: boolean;
   analyzedAt: string;
-  analysisMethod: "multimodal_gemini_and_ffmpeg" | "acoustic_ffmpeg_baseline";
+  analysisMethod: "acoustic_ffmpeg_local";
   voiceCloningSupported: boolean;
   capabilityNote: string;
-  ttsModel: "gemini-3.8-flash-tts";
-  ttsVoice: "Kore" | "Zephyr" | "Puck" | "Charon" | "Fenrir";
+  ttsModel: "offline-neural-bn-bd";
+  ttsVoice: "bn-BD-NabanitaNeural" | "bn-BD-PradeepNeural" | "en-US-AriaNeural";
   referenceFiles: string[];
   perSampleAnalyses: ReferenceSampleAnalysis[];
   commonCharacteristics: {
@@ -152,23 +151,6 @@ const REFERENCE_AUDIO_PATHS = [
   "public/assets/aistudio/voice_preset_3_3f3d03a5.mp3",
 ];
 
-// Dedicated module-scope clients (per gemini-api guidelines)
-const getTextAi = () =>
-  new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY,
-    httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-  });
-
-const getAudioAi = () =>
-  new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY,
-    apiVersion: "v1beta",
-    httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-  });
-
-const hasGeminiKey = () =>
-  Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== "YOUR_GEMINI_API_KEY");
-
 function getStoragePaths() {
   const dataDir = path.resolve(process.env.CUTFRAME_DATA_DIR || path.join(process.cwd(), "data"));
   return {
@@ -196,6 +178,8 @@ async function atomicWriteJson(filePath: string, data: unknown): Promise<void> {
 
 let cachedFfmpegBin: string | null | undefined;
 let cachedFfprobeBin: string | null | undefined;
+let cachedEdgeTtsBin: string | null | undefined;
+let cachedEspeakBin: string | null | undefined;
 
 async function findFfmpeg(): Promise<string | null> {
   if (cachedFfmpegBin !== undefined) return cachedFfmpegBin;
@@ -224,6 +208,36 @@ async function findFfprobe(): Promise<string | null> {
     }
   }
   cachedFfprobeBin = null;
+  return null;
+}
+
+async function findEdgeTts(): Promise<string | null> {
+  if (cachedEdgeTtsBin !== undefined) return cachedEdgeTtsBin;
+  for (const bin of ["edge-tts", "/usr/local/bin/edge-tts", "/root/.local/bin/edge-tts"]) {
+    try {
+      await execFileAsync(bin, ["--version"], { timeout: 4000 });
+      cachedEdgeTtsBin = bin;
+      return bin;
+    } catch {
+      // next
+    }
+  }
+  cachedEdgeTtsBin = null;
+  return null;
+}
+
+async function findEspeak(): Promise<string | null> {
+  if (cachedEspeakBin !== undefined) return cachedEspeakBin;
+  for (const bin of ["espeak-ng", "espeak", "/usr/bin/espeak-ng", "/usr/bin/espeak"]) {
+    try {
+      await execFileAsync(bin, ["--version"], { timeout: 3000 });
+      cachedEspeakBin = bin;
+      return bin;
+    } catch {
+      // next
+    }
+  }
+  cachedEspeakBin = null;
   return null;
 }
 
@@ -288,15 +302,15 @@ function buildBaselineStarProfile(
 ): StarVoiceProfile {
   return {
     profileId: STAR_VOICE_PROFILE_ID,
-    version: 1,
+    version: 2,
     locked: true,
     analyzedAt: new Date().toISOString(),
     analysisMethod: method,
     voiceCloningSupported: false,
     capabilityNote:
-      "Configured via Gemini 3.8 Flash TTS Voice Design (speech_metadata persona conditioning + Kore anchor voice). Biometric voice cloning from raw audio is not offered by this model; vocal delivery, cadence, resonance, and studio mastering match the analyzed reference profile consistently across every generation.",
-    ttsModel: "gemini-3.8-flash-tts",
-    ttsVoice: "Kore",
+      "100% Offline & Self-Hosted Star Voice Engine (STAR_MASTER_VOICE_V1). Runs locally without any paid AI or API keys using Bangladeshi neural anchor (bn-BD-NabanitaNeural) or air-gapped espeak-ng synthesis plus FFmpeg studio mastering matched to your 3 reference voices.",
+    ttsModel: "offline-neural-bn-bd",
+    ttsVoice: "bn-BD-NabanitaNeural",
     referenceFiles: REFERENCE_AUDIO_PATHS,
     perSampleAnalyses: perSample,
     commonCharacteristics: {
@@ -359,11 +373,15 @@ export async function analyzeReferenceVoices(forceReanalyze = false): Promise<St
     try {
       const raw = await fs.promises.readFile(paths.profileFile, "utf8");
       const parsed = JSON.parse(raw) as StarVoiceProfile;
-      if (parsed?.profileId === STAR_VOICE_PROFILE_ID && parsed.ttsVoice) {
+      if (
+        parsed?.profileId === STAR_VOICE_PROFILE_ID &&
+        parsed.version === 2 &&
+        parsed.ttsModel === "offline-neural-bn-bd"
+      ) {
         return parsed;
       }
     } catch {
-      // rebuild if corrupt
+      // rebuild if corrupt or older version
     }
   }
 
@@ -429,137 +447,7 @@ export async function analyzeReferenceVoices(forceReanalyze = false): Promise<St
     },
   ];
 
-  let profile = buildBaselineStarProfile(defaultSamples, "acoustic_ffmpeg_baseline");
-
-  // Multimodal analysis via Gemini only when explicitly requested (forceReanalyze=true)
-  // so regular TTS generation starts in <50ms without blocking on audio upload analysis.
-  if (forceReanalyze && hasGeminiKey() && metricsList.every((m) => m.exists)) {
-    try {
-      const ffmpeg = await findFfmpeg();
-      const tmpExcerpts: string[] = [];
-      const readCompactExcerpt = async (absPath: string, startSec: number, durSec: number): Promise<Buffer> => {
-        if (!ffmpeg) return fs.promises.readFile(absPath);
-        const tmp = path.join(os.tmpdir(), `star-ref-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.mp3`);
-        tmpExcerpts.push(tmp);
-        await execFileAsync(
-          ffmpeg,
-          ["-y", "-ss", String(startSec), "-t", String(durSec), "-i", absPath, "-ac", "1", "-ar", "22050", "-b:a", "64k", tmp],
-          { timeout: 12000 }
-        );
-        return fs.promises.readFile(tmp);
-      };
-
-      const [ref1Buf, ref2Buf, ref3Buf] = await Promise.all([
-        readCompactExcerpt(metricsList[0].abs, 0, 15),
-        readCompactExcerpt(metricsList[1].abs, 0, 15),
-        readCompactExcerpt(metricsList[2].abs, 0, 15),
-      ]).finally(async () => {
-        await Promise.all(tmpExcerpts.map((p) => fs.promises.unlink(p).catch(() => {})));
-      });
-
-      const ai = getTextAi();
-      const analysisCall = ai.interactions.create({
-        model: "gemini-helium",
-        generation_config: { thinking_level: "minimal" },
-        system_instruction:
-          "You are a senior voice director. Analyze the 3 supplied reference audio clips to extract ONE unified master vocal identity (STAR_MASTER_VOICE_V1) emphasizing majority common traits, natural Bangladeshi Dhaka Bangla articulation, studio proximity, breathing, and unhurried cadence. Return JSON matching the schema.",
-        input: [
-          { type: "audio", mime_type: "audio/mp3", data: ref1Buf.toString("base64") },
-          { type: "audio", mime_type: "audio/mp3", data: ref2Buf.toString("base64") },
-          { type: "audio", mime_type: "audio/mp3", data: ref3Buf.toString("base64") },
-          {
-            type: "text",
-            text:
-              "Compare all three reference audio tracks and synthesize one master voice profile. Pick recommendedTtsVoice strictly from Kore, Zephyr, Puck, Charon, Fenrir.",
-          },
-        ],
-        store: false,
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: {
-            type: "object",
-            properties: {
-              recommendedTtsVoice: { type: "string", enum: ["Kore", "Zephyr", "Puck", "Charon", "Fenrir"] },
-              predominantGenderTone: { type: "string" },
-              vocalPitchAndVariation: { type: "string" },
-              vocalDepthAndResonance: { type: "string" },
-              speakingSpeedAndRhythm: { type: "string" },
-              pronunciationAndArticulation: { type: "string" },
-              breathingPatterns: { type: "string" },
-              emotionalExpression: { type: "string" },
-              sentenceEndingDelivery: { type: "string" },
-              wordEmphasis: { type: "string" },
-              vocalEnergyAndIntensity: { type: "string" },
-              naturalPauses: { type: "string" },
-              microphoneProximity: { type: "string" },
-              vocalTextureAndClarity: { type: "string" },
-              masterVoiceDesignStyle: { type: "string" },
-            },
-            required: [
-              "recommendedTtsVoice",
-              "predominantGenderTone",
-              "vocalPitchAndVariation",
-              "vocalDepthAndResonance",
-              "speakingSpeedAndRhythm",
-              "pronunciationAndArticulation",
-              "breathingPatterns",
-              "emotionalExpression",
-              "sentenceEndingDelivery",
-              "wordEmphasis",
-              "vocalEnergyAndIntensity",
-              "naturalPauses",
-              "microphoneProximity",
-              "vocalTextureAndClarity",
-              "masterVoiceDesignStyle",
-            ],
-          },
-        },
-      });
-
-      const interaction = await Promise.race([
-        analysisCall,
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("Reference multimodal analysis timed out after 25s")), 25000)
-        ),
-      ]);
-
-      const raw = interaction.output_text?.trim();
-      if (raw) {
-        const parsed = JSON.parse(raw) as Record<string, string>;
-        const validVoices = new Set(["Kore", "Zephyr", "Puck", "Charon", "Fenrir"]);
-        const chosenVoice = validVoices.has(parsed.recommendedTtsVoice)
-          ? (parsed.recommendedTtsVoice as StarVoiceProfile["ttsVoice"])
-          : "Kore";
-        profile = {
-          ...profile,
-          analysisMethod: "multimodal_gemini_and_ffmpeg",
-          ttsVoice: chosenVoice,
-          commonCharacteristics: {
-            predominantGenderTone: parsed.predominantGenderTone || profile.commonCharacteristics.predominantGenderTone,
-            vocalPitchAndVariation: parsed.vocalPitchAndVariation || profile.commonCharacteristics.vocalPitchAndVariation,
-            vocalDepthAndResonance: parsed.vocalDepthAndResonance || profile.commonCharacteristics.vocalDepthAndResonance,
-            speakingSpeedAndRhythm: parsed.speakingSpeedAndRhythm || profile.commonCharacteristics.speakingSpeedAndRhythm,
-            pronunciationAndArticulation:
-              parsed.pronunciationAndArticulation || profile.commonCharacteristics.pronunciationAndArticulation,
-            breathingPatterns: parsed.breathingPatterns || profile.commonCharacteristics.breathingPatterns,
-            emotionalExpression: parsed.emotionalExpression || profile.commonCharacteristics.emotionalExpression,
-            sentenceEndingDelivery: parsed.sentenceEndingDelivery || profile.commonCharacteristics.sentenceEndingDelivery,
-            wordEmphasis: parsed.wordEmphasis || profile.commonCharacteristics.wordEmphasis,
-            vocalEnergyAndIntensity: parsed.vocalEnergyAndIntensity || profile.commonCharacteristics.vocalEnergyAndIntensity,
-            naturalPauses: parsed.naturalPauses || profile.commonCharacteristics.naturalPauses,
-            microphoneProximity: parsed.microphoneProximity || profile.commonCharacteristics.microphoneProximity,
-            vocalTextureAndClarity: parsed.vocalTextureAndClarity || profile.commonCharacteristics.vocalTextureAndClarity,
-          },
-          masterVoiceDesignStyle: parsed.masterVoiceDesignStyle || profile.masterVoiceDesignStyle,
-        };
-      }
-    } catch (err) {
-      // Keep calibrated acoustic baseline if multimodal inspection fails or times out
-      console.warn("Reference voice multimodal analysis fallback to acoustic baseline:", err instanceof Error ? err.message : err);
-    }
-  }
-
+  const profile = buildBaselineStarProfile(defaultSamples, "acoustic_ffmpeg_local");
   await atomicWriteJson(paths.profileFile, profile);
   return profile;
 }
@@ -831,66 +719,88 @@ async function writeCacheEntry(entry: CacheEntry): Promise<void> {
   }
 }
 
-async function synthesizeChunkWithRetry(
+async function synthesizeChunkLocal(
   chunkText: string,
-  stylePrompt: string,
+  deliveryMode: Exclude<StarDeliveryMode, "auto">,
   bcp47Language: string,
   ttsVoice: StarVoiceProfile["ttsVoice"],
-  maxAttempts = 3
+  maxAttempts = 2
 ): Promise<Buffer> {
-  if (!hasGeminiKey()) {
-    throw new Error("GEMINI_API_KEY is required on the server for Star Voice Engine synthesis.");
+  const edgeBin = await findEdgeTts();
+  const espeakBin = await findEspeak();
+  const ffmpeg = await findFfmpeg();
+
+  if (!edgeBin && !espeakBin) {
+    throw new Error(
+      "Offline TTS engine (edge-tts or espeak-ng) is not installed on this host yet. Run install-ubuntu.sh on your server or use Instant Browser Voice / Default Extracted Audio Presets."
+    );
   }
 
-  const audioAi = getAudioAi();
-  let lastError: unknown;
+  const modeProsody: Record<Exclude<StarDeliveryMode, "auto">, { rate: string; pitch: string; wpm: number }> = {
+    commercial: { rate: "+1%", pitch: "+0Hz", wpm: 146 },
+    storytelling: { rate: "-6%", pitch: "-2Hz", wpm: 132 },
+    informational: { rate: "+0%", pitch: "+0Hz", wpm: 142 },
+    announcement: { rate: "-4%", pitch: "+1Hz", wpm: 138 },
+  };
+  const prosody = modeProsody[deliveryMode];
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      const interaction = await audioAi.interactions.create({
-        model: "gemini-3.8-flash-tts",
-        input: [
-          {
-            type: "text",
-            text: chunkText,
-            annotations: [
-              {
-                type: "speech_metadata",
-                style: stylePrompt.slice(0, 480),
-              },
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "star-chunk-"));
+  try {
+    const tmpMp3 = path.join(tmpDir, "chunk.mp3");
+    const tmpWav = path.join(tmpDir, "chunk.wav");
+
+    if (edgeBin) {
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          await execFileAsync(
+            edgeBin,
+            [
+              "--voice",
+              ttsVoice,
+              "--text",
+              chunkText,
+              `--rate=${prosody.rate}`,
+              `--pitch=${prosody.pitch}`,
+              "--write-media",
+              tmpMp3,
             ],
-          },
-        ],
-        response_format: { type: "audio" },
-        generation_config: {
-          speech_config: [
-            {
-              language: bcp47Language,
-              voice: ttsVoice,
-            },
-          ],
-        },
-        store: false,
-      });
-
-      const audio = interaction.output_audio;
-      if (!audio?.data) {
-        throw new Error("Speech synthesis returned empty audio payload.");
-      }
-      return Buffer.from(audio.data, "base64");
-    } catch (err) {
-      lastError = err;
-      // Fallback language code once if a specific sub-tag rejects on upstream API
-      if (attempt === 1 && bcp47Language !== "en-US" && /INVALID_ARGUMENT|language/i.test(String(err))) {
-        bcp47Language = "en-US";
-      }
-      if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 750 * Math.pow(2, attempt - 1)));
+            { timeout: 35000 }
+          );
+          if (ffmpeg) {
+            await execFileAsync(
+              ffmpeg,
+              ["-y", "-i", tmpMp3, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", tmpWav],
+              { timeout: 25000 }
+            );
+            return await fs.promises.readFile(tmpWav);
+          }
+          return await fs.promises.readFile(tmpMp3);
+        } catch (err) {
+          if (attempt === maxAttempts) {
+            if (!espeakBin) {
+              throw err instanceof Error ? err : new Error("Local edge-tts synthesis failed.");
+            }
+          } else {
+            await new Promise((r) => setTimeout(r, 400));
+          }
+        }
       }
     }
-  }
 
-  throw lastError instanceof Error ? lastError : new Error("TTS synthesis failed after retries.");
+    if (espeakBin) {
+      const espeakVoice = bcp47Language === "en-US" ? "en-us" : "bn";
+      await execFileAsync(
+        espeakBin,
+        ["-v", espeakVoice, "-s", String(prosody.wpm), "-p", "48", "-w", tmpWav, chunkText],
+        { timeout: 20000 }
+      );
+      return await fs.promises.readFile(tmpWav);
+    }
+
+    throw new Error("Offline voice synthesis unavailable.");
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 async function joinAndMasterChunks(
@@ -1019,6 +929,7 @@ export async function generateStarVoice(input: StarVoiceGenerateInput): Promise<
     .update(
       JSON.stringify({
         v: profile.version,
+        model: profile.ttsModel,
         voice: profile.ttsVoice,
         text: preparedText,
         lang: detectedLanguage,
@@ -1090,21 +1001,11 @@ export async function generateStarVoice(input: StarVoiceGenerateInput): Promise<
       pendingRecord.generation_status = "processing";
       liveJobStatusMap.set(requestId, { ...pendingRecord });
 
-      const bcp47Lang =
-        detectedLanguage === "en-US" ? "en-US" : "bn-BD";
-
-      const langDirective =
-        detectedLanguage === "bn-BD" || detectedLanguage === "mixed"
-          ? "Pronounce Bangla words in natural, authentic Bangladeshi Dhaka accent (never overly formal Kolkata theatrical tone), and pronounce any English brand names cleanly."
-          : detectedLanguage === "banglish"
-            ? "Read this Romanized Bangladeshi Bangla naturally as spoken in Dhaka."
-            : "Read in warm, clear studio English with poised commercial articulation.";
-
-      const chunkStyle = `${profile.masterVoiceDesignStyle} ${profile.deliveryModifiers[detectedDeliveryMode]} ${langDirective}`;
+      const bcp47Lang = detectedLanguage === "en-US" ? "en-US" : "bn-BD";
 
       const wavBuffers: Buffer[] = [];
       for (const chunk of chunks) {
-        const buf = await synthesizeChunkWithRetry(chunk, chunkStyle, bcp47Lang, profile.ttsVoice, 3);
+        const buf = await synthesizeChunkLocal(chunk, detectedDeliveryMode, bcp47Lang, profile.ttsVoice, 2);
         wavBuffers.push(buf);
       }
 

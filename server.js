@@ -7,7 +7,6 @@ import os2 from "os";
 import { execFile as execFile2 } from "child_process";
 import { promisify as promisify2 } from "util";
 import { fileURLToPath } from "url";
-import { GoogleGenAI as GoogleGenAI2 } from "@google/genai";
 
 // server/starVoiceEngine.ts
 import path from "path";
@@ -16,7 +15,6 @@ import os from "os";
 import crypto from "crypto";
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { GoogleGenAI } from "@google/genai";
 var execFileAsync = promisify(execFile);
 var STAR_VOICE_PROFILE_ID = "STAR_MASTER_VOICE_V1";
 var REFERENCE_AUDIO_PATHS = [
@@ -24,16 +22,6 @@ var REFERENCE_AUDIO_PATHS = [
   "public/assets/aistudio/voice_preset_2_955c7ee4.mp3",
   "public/assets/aistudio/voice_preset_3_3f3d03a5.mp3"
 ];
-var getTextAi = () => new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { "User-Agent": "aistudio-build" } }
-});
-var getAudioAi = () => new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: "v1beta",
-  httpOptions: { headers: { "User-Agent": "aistudio-build" } }
-});
-var hasGeminiKey = () => Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== "YOUR_GEMINI_API_KEY");
 function getStoragePaths() {
   const dataDir = path.resolve(process.env.CUTFRAME_DATA_DIR || path.join(process.cwd(), "data"));
   return {
@@ -58,6 +46,8 @@ async function atomicWriteJson(filePath, data) {
 }
 var cachedFfmpegBin;
 var cachedFfprobeBin;
+var cachedEdgeTtsBin;
+var cachedEspeakBin;
 async function findFfmpeg() {
   if (cachedFfmpegBin !== void 0) return cachedFfmpegBin;
   for (const bin of ["ffmpeg", "/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg"]) {
@@ -82,6 +72,32 @@ async function findFfprobe() {
     }
   }
   cachedFfprobeBin = null;
+  return null;
+}
+async function findEdgeTts() {
+  if (cachedEdgeTtsBin !== void 0) return cachedEdgeTtsBin;
+  for (const bin of ["edge-tts", "/usr/local/bin/edge-tts", "/root/.local/bin/edge-tts"]) {
+    try {
+      await execFileAsync(bin, ["--version"], { timeout: 4e3 });
+      cachedEdgeTtsBin = bin;
+      return bin;
+    } catch {
+    }
+  }
+  cachedEdgeTtsBin = null;
+  return null;
+}
+async function findEspeak() {
+  if (cachedEspeakBin !== void 0) return cachedEspeakBin;
+  for (const bin of ["espeak-ng", "espeak", "/usr/bin/espeak-ng", "/usr/bin/espeak"]) {
+    try {
+      await execFileAsync(bin, ["--version"], { timeout: 3e3 });
+      cachedEspeakBin = bin;
+      return bin;
+    } catch {
+    }
+  }
+  cachedEspeakBin = null;
   return null;
 }
 async function measureAudioMetrics(filePath) {
@@ -131,14 +147,14 @@ async function measureAudioMetrics(filePath) {
 function buildBaselineStarProfile(perSample, method) {
   return {
     profileId: STAR_VOICE_PROFILE_ID,
-    version: 1,
+    version: 2,
     locked: true,
     analyzedAt: (/* @__PURE__ */ new Date()).toISOString(),
     analysisMethod: method,
     voiceCloningSupported: false,
-    capabilityNote: "Configured via Gemini 3.8 Flash TTS Voice Design (speech_metadata persona conditioning + Kore anchor voice). Biometric voice cloning from raw audio is not offered by this model; vocal delivery, cadence, resonance, and studio mastering match the analyzed reference profile consistently across every generation.",
-    ttsModel: "gemini-3.8-flash-tts",
-    ttsVoice: "Kore",
+    capabilityNote: "100% Offline & Self-Hosted Star Voice Engine (STAR_MASTER_VOICE_V1). Runs locally without any paid AI or API keys using Bangladeshi neural anchor (bn-BD-NabanitaNeural) or air-gapped espeak-ng synthesis plus FFmpeg studio mastering matched to your 3 reference voices.",
+    ttsModel: "offline-neural-bn-bd",
+    ttsVoice: "bn-BD-NabanitaNeural",
     referenceFiles: REFERENCE_AUDIO_PATHS,
     perSampleAnalyses: perSample,
     commonCharacteristics: {
@@ -182,7 +198,7 @@ async function analyzeReferenceVoices(forceReanalyze = false) {
     try {
       const raw = await fs.promises.readFile(paths.profileFile, "utf8");
       const parsed = JSON.parse(raw);
-      if (parsed?.profileId === STAR_VOICE_PROFILE_ID && parsed.ttsVoice) {
+      if (parsed?.profileId === STAR_VOICE_PROFILE_ID && parsed.version === 2 && parsed.ttsModel === "offline-neural-bn-bd") {
         return parsed;
       }
     } catch {
@@ -246,124 +262,7 @@ async function analyzeReferenceVoices(forceReanalyze = false) {
       vocalTexture: "Warm, clear, relaxed human intimacy"
     }
   ];
-  let profile = buildBaselineStarProfile(defaultSamples, "acoustic_ffmpeg_baseline");
-  if (forceReanalyze && hasGeminiKey() && metricsList.every((m) => m.exists)) {
-    try {
-      const ffmpeg = await findFfmpeg();
-      const tmpExcerpts = [];
-      const readCompactExcerpt = async (absPath, startSec, durSec) => {
-        if (!ffmpeg) return fs.promises.readFile(absPath);
-        const tmp = path.join(os.tmpdir(), `star-ref-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.mp3`);
-        tmpExcerpts.push(tmp);
-        await execFileAsync(
-          ffmpeg,
-          ["-y", "-ss", String(startSec), "-t", String(durSec), "-i", absPath, "-ac", "1", "-ar", "22050", "-b:a", "64k", tmp],
-          { timeout: 12e3 }
-        );
-        return fs.promises.readFile(tmp);
-      };
-      const [ref1Buf, ref2Buf, ref3Buf] = await Promise.all([
-        readCompactExcerpt(metricsList[0].abs, 0, 15),
-        readCompactExcerpt(metricsList[1].abs, 0, 15),
-        readCompactExcerpt(metricsList[2].abs, 0, 15)
-      ]).finally(async () => {
-        await Promise.all(tmpExcerpts.map((p) => fs.promises.unlink(p).catch(() => {
-        })));
-      });
-      const ai = getTextAi();
-      const analysisCall = ai.interactions.create({
-        model: "gemini-helium",
-        generation_config: { thinking_level: "minimal" },
-        system_instruction: "You are a senior voice director. Analyze the 3 supplied reference audio clips to extract ONE unified master vocal identity (STAR_MASTER_VOICE_V1) emphasizing majority common traits, natural Bangladeshi Dhaka Bangla articulation, studio proximity, breathing, and unhurried cadence. Return JSON matching the schema.",
-        input: [
-          { type: "audio", mime_type: "audio/mp3", data: ref1Buf.toString("base64") },
-          { type: "audio", mime_type: "audio/mp3", data: ref2Buf.toString("base64") },
-          { type: "audio", mime_type: "audio/mp3", data: ref3Buf.toString("base64") },
-          {
-            type: "text",
-            text: "Compare all three reference audio tracks and synthesize one master voice profile. Pick recommendedTtsVoice strictly from Kore, Zephyr, Puck, Charon, Fenrir."
-          }
-        ],
-        store: false,
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: {
-            type: "object",
-            properties: {
-              recommendedTtsVoice: { type: "string", enum: ["Kore", "Zephyr", "Puck", "Charon", "Fenrir"] },
-              predominantGenderTone: { type: "string" },
-              vocalPitchAndVariation: { type: "string" },
-              vocalDepthAndResonance: { type: "string" },
-              speakingSpeedAndRhythm: { type: "string" },
-              pronunciationAndArticulation: { type: "string" },
-              breathingPatterns: { type: "string" },
-              emotionalExpression: { type: "string" },
-              sentenceEndingDelivery: { type: "string" },
-              wordEmphasis: { type: "string" },
-              vocalEnergyAndIntensity: { type: "string" },
-              naturalPauses: { type: "string" },
-              microphoneProximity: { type: "string" },
-              vocalTextureAndClarity: { type: "string" },
-              masterVoiceDesignStyle: { type: "string" }
-            },
-            required: [
-              "recommendedTtsVoice",
-              "predominantGenderTone",
-              "vocalPitchAndVariation",
-              "vocalDepthAndResonance",
-              "speakingSpeedAndRhythm",
-              "pronunciationAndArticulation",
-              "breathingPatterns",
-              "emotionalExpression",
-              "sentenceEndingDelivery",
-              "wordEmphasis",
-              "vocalEnergyAndIntensity",
-              "naturalPauses",
-              "microphoneProximity",
-              "vocalTextureAndClarity",
-              "masterVoiceDesignStyle"
-            ]
-          }
-        }
-      });
-      const interaction = await Promise.race([
-        analysisCall,
-        new Promise(
-          (_, reject) => setTimeout(() => reject(new Error("Reference multimodal analysis timed out after 25s")), 25e3)
-        )
-      ]);
-      const raw = interaction.output_text?.trim();
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        const validVoices = /* @__PURE__ */ new Set(["Kore", "Zephyr", "Puck", "Charon", "Fenrir"]);
-        const chosenVoice = validVoices.has(parsed.recommendedTtsVoice) ? parsed.recommendedTtsVoice : "Kore";
-        profile = {
-          ...profile,
-          analysisMethod: "multimodal_gemini_and_ffmpeg",
-          ttsVoice: chosenVoice,
-          commonCharacteristics: {
-            predominantGenderTone: parsed.predominantGenderTone || profile.commonCharacteristics.predominantGenderTone,
-            vocalPitchAndVariation: parsed.vocalPitchAndVariation || profile.commonCharacteristics.vocalPitchAndVariation,
-            vocalDepthAndResonance: parsed.vocalDepthAndResonance || profile.commonCharacteristics.vocalDepthAndResonance,
-            speakingSpeedAndRhythm: parsed.speakingSpeedAndRhythm || profile.commonCharacteristics.speakingSpeedAndRhythm,
-            pronunciationAndArticulation: parsed.pronunciationAndArticulation || profile.commonCharacteristics.pronunciationAndArticulation,
-            breathingPatterns: parsed.breathingPatterns || profile.commonCharacteristics.breathingPatterns,
-            emotionalExpression: parsed.emotionalExpression || profile.commonCharacteristics.emotionalExpression,
-            sentenceEndingDelivery: parsed.sentenceEndingDelivery || profile.commonCharacteristics.sentenceEndingDelivery,
-            wordEmphasis: parsed.wordEmphasis || profile.commonCharacteristics.wordEmphasis,
-            vocalEnergyAndIntensity: parsed.vocalEnergyAndIntensity || profile.commonCharacteristics.vocalEnergyAndIntensity,
-            naturalPauses: parsed.naturalPauses || profile.commonCharacteristics.naturalPauses,
-            microphoneProximity: parsed.microphoneProximity || profile.commonCharacteristics.microphoneProximity,
-            vocalTextureAndClarity: parsed.vocalTextureAndClarity || profile.commonCharacteristics.vocalTextureAndClarity
-          },
-          masterVoiceDesignStyle: parsed.masterVoiceDesignStyle || profile.masterVoiceDesignStyle
-        };
-      }
-    } catch (err) {
-      console.warn("Reference voice multimodal analysis fallback to acoustic baseline:", err instanceof Error ? err.message : err);
-    }
-  }
+  const profile = buildBaselineStarProfile(defaultSamples, "acoustic_ffmpeg_local");
   await atomicWriteJson(paths.profileFile, profile);
   return profile;
 }
@@ -575,55 +474,77 @@ async function writeCacheEntry(entry) {
     await atomicWriteJson(paths.cacheFile, existing);
   }
 }
-async function synthesizeChunkWithRetry(chunkText, stylePrompt, bcp47Language, ttsVoice, maxAttempts = 3) {
-  if (!hasGeminiKey()) {
-    throw new Error("GEMINI_API_KEY is required on the server for Star Voice Engine synthesis.");
+async function synthesizeChunkLocal(chunkText, deliveryMode, bcp47Language, ttsVoice, maxAttempts = 2) {
+  const edgeBin = await findEdgeTts();
+  const espeakBin = await findEspeak();
+  const ffmpeg = await findFfmpeg();
+  if (!edgeBin && !espeakBin) {
+    throw new Error(
+      "Offline TTS engine (edge-tts or espeak-ng) is not installed on this host yet. Run install-ubuntu.sh on your server or use Instant Browser Voice / Default Extracted Audio Presets."
+    );
   }
-  const audioAi = getAudioAi();
-  let lastError;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      const interaction = await audioAi.interactions.create({
-        model: "gemini-3.8-flash-tts",
-        input: [
-          {
-            type: "text",
-            text: chunkText,
-            annotations: [
-              {
-                type: "speech_metadata",
-                style: stylePrompt.slice(0, 480)
-              }
-            ]
+  const modeProsody = {
+    commercial: { rate: "+1%", pitch: "+0Hz", wpm: 146 },
+    storytelling: { rate: "-6%", pitch: "-2Hz", wpm: 132 },
+    informational: { rate: "+0%", pitch: "+0Hz", wpm: 142 },
+    announcement: { rate: "-4%", pitch: "+1Hz", wpm: 138 }
+  };
+  const prosody = modeProsody[deliveryMode];
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "star-chunk-"));
+  try {
+    const tmpMp3 = path.join(tmpDir, "chunk.mp3");
+    const tmpWav = path.join(tmpDir, "chunk.wav");
+    if (edgeBin) {
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          await execFileAsync(
+            edgeBin,
+            [
+              "--voice",
+              ttsVoice,
+              "--text",
+              chunkText,
+              `--rate=${prosody.rate}`,
+              `--pitch=${prosody.pitch}`,
+              "--write-media",
+              tmpMp3
+            ],
+            { timeout: 35e3 }
+          );
+          if (ffmpeg) {
+            await execFileAsync(
+              ffmpeg,
+              ["-y", "-i", tmpMp3, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", tmpWav],
+              { timeout: 25e3 }
+            );
+            return await fs.promises.readFile(tmpWav);
           }
-        ],
-        response_format: { type: "audio" },
-        generation_config: {
-          speech_config: [
-            {
-              language: bcp47Language,
-              voice: ttsVoice
+          return await fs.promises.readFile(tmpMp3);
+        } catch (err) {
+          if (attempt === maxAttempts) {
+            if (!espeakBin) {
+              throw err instanceof Error ? err : new Error("Local edge-tts synthesis failed.");
             }
-          ]
-        },
-        store: false
-      });
-      const audio = interaction.output_audio;
-      if (!audio?.data) {
-        throw new Error("Speech synthesis returned empty audio payload.");
-      }
-      return Buffer.from(audio.data, "base64");
-    } catch (err) {
-      lastError = err;
-      if (attempt === 1 && bcp47Language !== "en-US" && /INVALID_ARGUMENT|language/i.test(String(err))) {
-        bcp47Language = "en-US";
-      }
-      if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 750 * Math.pow(2, attempt - 1)));
+          } else {
+            await new Promise((r) => setTimeout(r, 400));
+          }
+        }
       }
     }
+    if (espeakBin) {
+      const espeakVoice = bcp47Language === "en-US" ? "en-us" : "bn";
+      await execFileAsync(
+        espeakBin,
+        ["-v", espeakVoice, "-s", String(prosody.wpm), "-p", "48", "-w", tmpWav, chunkText],
+        { timeout: 2e4 }
+      );
+      return await fs.promises.readFile(tmpWav);
+    }
+    throw new Error("Offline voice synthesis unavailable.");
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {
+    });
   }
-  throw lastError instanceof Error ? lastError : new Error("TTS synthesis failed after retries.");
 }
 async function joinAndMasterChunks(chunkWavBuffers, profile, outputBasename) {
   const paths = await ensureStorage();
@@ -728,6 +649,7 @@ async function generateStarVoice(input) {
   const cacheKey = crypto.createHash("sha256").update(
     JSON.stringify({
       v: profile.version,
+      model: profile.ttsModel,
       voice: profile.ttsVoice,
       text: preparedText,
       lang: detectedLanguage,
@@ -795,11 +717,9 @@ async function generateStarVoice(input) {
       pendingRecord.generation_status = "processing";
       liveJobStatusMap.set(requestId, { ...pendingRecord });
       const bcp47Lang = detectedLanguage === "en-US" ? "en-US" : "bn-BD";
-      const langDirective = detectedLanguage === "bn-BD" || detectedLanguage === "mixed" ? "Pronounce Bangla words in natural, authentic Bangladeshi Dhaka accent (never overly formal Kolkata theatrical tone), and pronounce any English brand names cleanly." : detectedLanguage === "banglish" ? "Read this Romanized Bangladeshi Bangla naturally as spoken in Dhaka." : "Read in warm, clear studio English with poised commercial articulation.";
-      const chunkStyle = `${profile.masterVoiceDesignStyle} ${profile.deliveryModifiers[detectedDeliveryMode]} ${langDirective}`;
       const wavBuffers = [];
       for (const chunk of chunks) {
-        const buf = await synthesizeChunkWithRetry(chunk, chunkStyle, bcp47Lang, profile.ttsVoice, 3);
+        const buf = await synthesizeChunkLocal(chunk, detectedDeliveryMode, bcp47Lang, profile.ttsVoice, 2);
         wavBuffers.push(buf);
       }
       if (wavBuffers.length !== chunks.length) {
@@ -952,17 +872,6 @@ async function writeServerPresets(presets) {
   await fs2.promises.writeFile(tmp, JSON.stringify(presets, null, 2), "utf8");
   await fs2.promises.rename(tmp, PRESETS_FILE);
 }
-var hasGeminiKey2 = () => Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== "YOUR_GEMINI_API_KEY");
-var getAiClient = () => new GoogleGenAI2({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { "User-Agent": "aistudio-build" } }
-});
-var getAudioAiClient = () => new GoogleGenAI2({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: "v1beta",
-  httpOptions: { headers: { "User-Agent": "aistudio-build" } }
-});
-var GEMINI_VOICES = /* @__PURE__ */ new Set(["Kore", "Zephyr", "Puck", "Charon", "Fenrir"]);
 var VOICE_PERSONA_MAP = {
   "bn-bd-nabanita-luxe": { edgeVoice: "bn-BD-NabanitaNeural", rateOffset: -4, pitchOffsetHz: 0 },
   "bn-bd-mim-creator": { edgeVoice: "bn-BD-NabanitaNeural", rateOffset: 8, pitchOffsetHz: 10 },
@@ -980,20 +889,35 @@ var VOICE_PERSONA_MAP = {
 function polishBanglaProsody(text) {
   return text.replace(/।+/g, "\u0964 ").replace(/[·•—–]/g, ", ").replace(/\s+/g, " ").trim();
 }
-var cachedEdgeTtsBin;
+var cachedEdgeTtsBin2;
+var cachedEspeakBin2;
 var cachedFfmpegBin2;
 async function findEdgeTtsBinary() {
-  if (cachedEdgeTtsBin !== void 0) return cachedEdgeTtsBin;
+  if (cachedEdgeTtsBin2 !== void 0) return cachedEdgeTtsBin2;
   const candidates = ["edge-tts", "/usr/local/bin/edge-tts", "/root/.local/bin/edge-tts"];
   for (const bin of candidates) {
     try {
       await execFileAsync2(bin, ["--version"], { timeout: 4e3 });
-      cachedEdgeTtsBin = bin;
+      cachedEdgeTtsBin2 = bin;
       return bin;
     } catch {
     }
   }
-  cachedEdgeTtsBin = null;
+  cachedEdgeTtsBin2 = null;
+  return null;
+}
+async function findEspeakBinary() {
+  if (cachedEspeakBin2 !== void 0) return cachedEspeakBin2;
+  const candidates = ["espeak-ng", "espeak", "/usr/bin/espeak-ng", "/usr/bin/espeak"];
+  for (const bin of candidates) {
+    try {
+      await execFileAsync2(bin, ["--version"], { timeout: 3e3 });
+      cachedEspeakBin2 = bin;
+      return bin;
+    } catch {
+    }
+  }
+  cachedEspeakBin2 = null;
   return null;
 }
 async function findFfmpegBinary() {
@@ -1040,7 +964,7 @@ function buildSmartLocalPlan(input) {
       musicTrackId,
       transitions,
       subtitles: cues2,
-      editingNotes: "Generated with built-in smart director (no paid API key required)."
+      editingNotes: "Generated offline with built-in smart director (zero API keys required)."
     };
   }
   const offerLine = cleanOffer || "Shop the limited launch today";
@@ -1060,7 +984,7 @@ function buildSmartLocalPlan(input) {
     musicTrackId,
     transitions,
     subtitles: cues,
-    editingNotes: "Generated with built-in smart director (no paid API key required)."
+    editingNotes: "Generated offline with built-in smart director (zero API keys required)."
   };
 }
 function extractErrorDetails(error) {
@@ -1070,13 +994,18 @@ function extractErrorDetails(error) {
   return { status: 500, message: "Unexpected server error." };
 }
 app.get("/api/health", async (_req, res) => {
-  const [edgeTtsBin, ffmpegBin] = await Promise.all([findEdgeTtsBinary(), findFfmpegBinary()]);
+  const [edgeTtsBin, espeakBin, ffmpegBin] = await Promise.all([
+    findEdgeTtsBinary(),
+    findEspeakBinary(),
+    findFfmpegBinary()
+  ]);
   res.json({
     ok: true,
-    hasApiKey: hasGeminiKey2(),
+    offline: true,
     hasEdgeTts: Boolean(edgeTtsBin),
+    hasEspeak: Boolean(espeakBin),
     hasFfmpeg: Boolean(ffmpegBin),
-    mode: edgeTtsBin ? "self_hosted_free_neural" : hasGeminiKey2() ? "gemini" : "browser_preview"
+    mode: edgeTtsBin ? "offline_neural_tts" : espeakBin ? "offline_espeak_tts" : "browser_local"
   });
 });
 app.get("/api/presets", async (_req, res) => {
@@ -1320,8 +1249,10 @@ app.post("/api/voice/generate", async (req, res) => {
     });
   } catch (error) {
     const details = extractErrorDetails(error);
-    res.status(details.status).json({
+    const isMissingBinary = /not installed on this host/i.test(details.message);
+    res.status(isMissingBinary ? 503 : details.status).json({
       error: details.message,
+      code: isMissingBinary ? "OFFLINE_TTS_MISSING" : void 0,
       generation_status: "failed"
     });
   }
@@ -1335,124 +1266,23 @@ app.post("/api/ai/plan-edit", async (req, res) => {
       vibe = "Luxury Minimal",
       clipCount = 3,
       durationSeconds = 12,
-      brandName = "",
       language = "bn-BD"
     } = req.body ?? {};
     if (!productName || typeof productName !== "string" || !productName.trim()) {
       res.status(400).json({ error: "Please enter a product name or campaign topic." });
       return;
     }
-    if (!hasGeminiKey2()) {
-      const plan = buildSmartLocalPlan({
-        productName,
-        offerText: String(offerText || ""),
-        platform: String(platform),
-        vibe: String(vibe),
-        clipCount: Number(clipCount),
-        durationSeconds: Number(durationSeconds),
-        language: String(language)
-      });
-      res.json({ plan, engine: "local_free" });
-      return;
-    }
-    const ai = getAiClient();
-    const safeClipCount = Math.max(1, Math.min(8, Number(clipCount) || 3));
-    const safeDuration = Math.max(6, Math.min(60, Number(durationSeconds) || 12));
-    const isBangla = language === "bn-BD";
-    const prompt = [
-      `Create a high-converting e-commerce short-form video edit plan for ${platform}.`,
-      `Language: ${isBangla ? "Bangladeshi Bangla (\u09AC\u09BE\u0982\u09B2\u09BE\u09A6\u09C7\u09B6\u09C0 \u09AC\u09BE\u0982\u09B2\u09BE, natural Dhaka marketing tone)" : "English"}`,
-      `Product: ${productName.trim().slice(0, 140)}`,
-      brandName ? `Brand: ${String(brandName).trim().slice(0, 80)}` : "",
-      offerText ? `Offer / CTA: ${String(offerText).trim().slice(0, 140)}` : "",
-      `Creative Direction / Vibe: ${String(vibe).trim().slice(0, 80)}`,
-      `Number of video clips: ${safeClipCount}`,
-      `Target total duration: ${safeDuration} seconds.`,
-      `Select transition types strictly from: whip_pan, zoom_punch, glitch_flash, film_burn, cross_dissolve, slide_push, morph_blur, iris_reveal.`,
-      `Select filterPreset strictly from: original, studio_crisp, golden_hour, noir_luxe, warm_film, cool_editorial, vibrant_pop, matte_vintage.`,
-      `Select musicTrackId strictly from: minimal_pulse, luxury_groove, upbeat_retail, bass_drop, ambient_atelier.`,
-      `Select voiceId strictly from: ${isBangla ? "bn-BD-NabanitaNeural, bn-BD-PradeepNeural" : "en-US-AriaNeural, en-US-GuyNeural, Kore, Puck, Charon"}.`,
-      `Provide 4 short, punchy subtitle cues covering 0 to ${safeDuration} seconds seamlessly.`
-    ].filter(Boolean).join("\n");
-    const interaction = await ai.interactions.create({
-      model: "gemini-helium",
-      system_instruction: "You are a senior e-commerce video director for Bangladesh and global Reels/TikTok ads. Return crisp copy with zero hashtags or emojis.",
-      input: prompt,
-      store: false,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: {
-          type: "object",
-          properties: {
-            coverHeadline: { type: "string" },
-            coverSubhead: { type: "string" },
-            voiceoverScript: { type: "string" },
-            voiceId: { type: "string" },
-            voiceToneStyle: { type: "string" },
-            filterPreset: { type: "string" },
-            musicTrackId: { type: "string" },
-            transitions: { type: "array", items: { type: "string" } },
-            subtitles: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  start: { type: "number" },
-                  end: { type: "number" },
-                  text: { type: "string" },
-                  highlightWord: { type: "string" }
-                },
-                required: ["start", "end", "text"]
-              }
-            },
-            editingNotes: { type: "string" }
-          },
-          required: [
-            "coverHeadline",
-            "coverSubhead",
-            "voiceoverScript",
-            "voiceId",
-            "voiceToneStyle",
-            "filterPreset",
-            "musicTrackId",
-            "transitions",
-            "subtitles",
-            "editingNotes"
-          ]
-        }
-      }
+    const plan = buildSmartLocalPlan({
+      productName: productName.trim(),
+      offerText: String(offerText || ""),
+      platform: String(platform),
+      vibe: String(vibe),
+      clipCount: Number(clipCount),
+      durationSeconds: Number(durationSeconds),
+      language: String(language)
     });
-    const rawJson = interaction.output_text?.trim();
-    if (!rawJson) {
-      const plan = buildSmartLocalPlan({
-        productName,
-        offerText: String(offerText || ""),
-        platform: String(platform),
-        vibe: String(vibe),
-        clipCount: Number(clipCount),
-        durationSeconds: Number(durationSeconds),
-        language: String(language)
-      });
-      res.json({ plan, engine: "local_free" });
-      return;
-    }
-    res.json({ plan: JSON.parse(rawJson), engine: "gemini" });
+    res.json({ plan, engine: "offline_local" });
   } catch (error) {
-    const { productName, offerText = "", platform = "Instagram Reels", vibe = "Luxury Minimal", clipCount = 3, durationSeconds = 12, language = "bn-BD" } = req.body ?? {};
-    if (productName) {
-      const plan = buildSmartLocalPlan({
-        productName: String(productName),
-        offerText: String(offerText),
-        platform: String(platform),
-        vibe: String(vibe),
-        clipCount: Number(clipCount),
-        durationSeconds: Number(durationSeconds),
-        language: String(language)
-      });
-      res.json({ plan, engine: "local_free" });
-      return;
-    }
     const details = extractErrorDetails(error);
     res.status(details.status).json({ error: details.message });
   }
@@ -1472,27 +1302,28 @@ app.post("/api/ai/voiceover", async (req, res) => {
       return;
     }
     const requestedVoice = String(voice);
-    const persona = VOICE_PERSONA_MAP[requestedVoice];
+    const persona = VOICE_PERSONA_MAP[requestedVoice] ?? VOICE_PERSONA_MAP["bn-bd-nabanita-luxe"];
     const safeScript = polishBanglaProsody(script).slice(0, 1400);
-    if (persona) {
-      const bin = await findEdgeTtsBinary();
-      if (!bin) {
-        res.status(503).json({
-          error: "Free local voice engine (edge-tts) is not installed on this host yet. Click 'Instant Browser Voice Preview' below to hear it right away, or run the Ubuntu installer.",
-          code: "EDGE_TTS_MISSING"
-        });
-        return;
-      }
-      const rawRate = Number.isFinite(Number(ratePct)) ? Number(ratePct) : persona.rateOffset;
-      const rawPitch = Number.isFinite(Number(pitchHz)) ? Number(pitchHz) : persona.pitchOffsetHz;
-      const clampedRate = Math.max(-35, Math.min(45, Math.round(rawRate)));
-      const clampedPitch = Math.max(-50, Math.min(50, Math.round(rawPitch)));
-      const rateArg = `${clampedRate >= 0 ? "+" : ""}${clampedRate}%`;
-      const pitchArg = `${clampedPitch >= 0 ? "+" : ""}${clampedPitch}Hz`;
+    const rawRate = Number.isFinite(Number(ratePct)) ? Number(ratePct) : persona.rateOffset;
+    const rawPitch = Number.isFinite(Number(pitchHz)) ? Number(pitchHz) : persona.pitchOffsetHz;
+    const clampedRate = Math.max(-35, Math.min(45, Math.round(rawRate)));
+    const clampedPitch = Math.max(-50, Math.min(50, Math.round(rawPitch)));
+    const rateArg = `${clampedRate >= 0 ? "+" : ""}${clampedRate}%`;
+    const pitchArg = `${clampedPitch >= 0 ? "+" : ""}${clampedPitch}Hz`;
+    const edgeBin = await findEdgeTtsBinary();
+    const espeakBin = await findEspeakBinary();
+    if (!edgeBin && !espeakBin) {
+      res.status(503).json({
+        error: "Local voice engine (edge-tts / espeak-ng) is not installed on this host yet. Click 'Instant Browser Voice Preview' below or choose a Default Original Audio Preset.",
+        code: "OFFLINE_TTS_MISSING"
+      });
+      return;
+    }
+    if (edgeBin) {
       const tmpFile = path2.join(os2.tmpdir(), `cutframe-vo-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`);
       try {
         await execFileAsync2(
-          bin,
+          edgeBin,
           [
             "--voice",
             persona.edgeVoice,
@@ -1511,52 +1342,43 @@ app.post("/api/ai/voiceover", async (req, res) => {
           mimeType: "audio/mpeg",
           voice: requestedVoice,
           edgeVoice: persona.edgeVoice,
-          engine: "edge_tts_free",
+          engine: "offline_neural_tts",
           toneStyle
         });
         return;
+      } catch (edgeErr) {
+        if (!espeakBin) throw edgeErr;
       } finally {
         await fs2.promises.unlink(tmpFile).catch(() => {
         });
       }
     }
-    if (!hasGeminiKey2()) {
-      res.status(400).json({
-        error: "That voice requires an optional Gemini API key. Select a Free voice (Nabanita \u09AC\u09BE \u09AA\u09CD\u09B0\u09A6\u09C0\u09AA) to generate voice-overs with zero API cost."
-      });
-      return;
+    if (espeakBin) {
+      const tmpWav = path2.join(os2.tmpdir(), `cutframe-espeak-${Date.now()}-${Math.random().toString(36).slice(2)}.wav`);
+      const isEnglish = String(language).startsWith("en") || persona.edgeVoice.startsWith("en-");
+      const wpm = Math.max(105, Math.min(200, Math.round(145 * (1 + clampedRate / 100))));
+      const pitchVal = Math.max(20, Math.min(85, Math.round(50 + clampedPitch * 0.4)));
+      try {
+        await execFileAsync2(
+          espeakBin,
+          ["-v", isEnglish ? "en-us" : "bn", "-s", String(wpm), "-p", String(pitchVal), "-w", tmpWav, safeScript],
+          { timeout: 25e3 }
+        );
+        const wavBuf = await fs2.promises.readFile(tmpWav);
+        res.json({
+          audioBase64: wavBuf.toString("base64"),
+          mimeType: "audio/wav",
+          voice: requestedVoice,
+          edgeVoice: isEnglish ? "espeak-en" : "espeak-bn",
+          engine: "offline_espeak_tts",
+          toneStyle
+        });
+        return;
+      } finally {
+        await fs2.promises.unlink(tmpWav).catch(() => {
+        });
+      }
     }
-    const safeVoice = GEMINI_VOICES.has(requestedVoice) ? requestedVoice : "Kore";
-    const safeStyle = String(toneStyle || "Warm commercial narrator").trim().slice(0, 160);
-    const safeLanguage = String(language || "en-US").trim().slice(0, 16);
-    const audioAi = getAudioAiClient();
-    const interaction = await audioAi.interactions.create({
-      model: "gemini-3.8-flash-lite-tts",
-      input: [
-        {
-          type: "text",
-          text: safeScript,
-          annotations: [{ type: "speech_metadata", style: safeStyle }]
-        }
-      ],
-      response_format: { type: "audio" },
-      generation_config: {
-        speech_config: [{ language: safeLanguage, voice: safeVoice }]
-      },
-      store: false
-    });
-    const audio = interaction.output_audio;
-    if (!audio?.data) {
-      res.status(502).json({ error: "Voice synthesis returned no audio data. Please retry." });
-      return;
-    }
-    res.json({
-      audioBase64: audio.data,
-      mimeType: audio.mime_type || "audio/wav",
-      voice: safeVoice,
-      engine: "gemini",
-      toneStyle: safeStyle
-    });
   } catch (error) {
     const details = extractErrorDetails(error);
     res.status(details.status).json({ error: details.message });

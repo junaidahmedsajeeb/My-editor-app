@@ -24,8 +24,8 @@ free -h
 echo "==> [2/6] Installing Node.js 20 LTS, Python edge-tts (FREE Bangla/English neural voices), FFmpeg, Nginx & PM2..."
 sudo apt update -y
 sudo apt remove -y nodejs npm libnode64 nodejs-doc libnode-dev 2>/dev/null || true
-sudo apt install -y curl git build-essential ffmpeg nginx ufw python3 python3-pip fonts-noto-core fonts-beng 2>/dev/null || \
-  sudo apt install -y curl git build-essential ffmpeg nginx ufw python3 python3-pip
+sudo apt install -y curl git build-essential ffmpeg espeak-ng nginx ufw python3 python3-pip fonts-noto-core fonts-beng 2>/dev/null || \
+  sudo apt install -y curl git build-essential ffmpeg espeak-ng nginx ufw python3 python3-pip
 
 if ! node -v 2>/dev/null | grep -q '^v20'; then
   curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
@@ -71,8 +71,6 @@ if [ ! -f "$APP_DIR/.env" ]; then
 NODE_ENV=production
 PORT=3000
 APP_URL="http://${SERVER_IP}"
-# Optional: only needed if you want Gemini voices/planning in addition to FREE built-in Bangla/English tools
-# GEMINI_API_KEY=""
 EOF
 fi
 

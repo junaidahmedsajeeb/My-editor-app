@@ -6,7 +6,6 @@ import os from "os";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { fileURLToPath } from "url";
-import { GoogleGenAI } from "@google/genai";
 import {
   analyzeReferenceVoices,
   generateStarVoice,
@@ -82,24 +81,6 @@ async function writeServerPresets(presets: Array<Record<string, unknown>>): Prom
   await fs.promises.rename(tmp, PRESETS_FILE);
 }
 
-const hasGeminiKey = () =>
-  Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== "YOUR_GEMINI_API_KEY");
-
-// Optional Gemini clients (only called when GEMINI_API_KEY is configured)
-const getAiClient = () =>
-  new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY,
-    httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-  });
-
-const getAudioAiClient = () =>
-  new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY,
-    apiVersion: "v1beta",
-    httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-  });
-
-const GEMINI_VOICES = new Set(["Kore", "Zephyr", "Puck", "Charon", "Fenrir"]);
 const VOICE_PERSONA_MAP: Record<string, { edgeVoice: string; rateOffset: number; pitchOffsetHz: number }> = {
   "bn-bd-nabanita-luxe": { edgeVoice: "bn-BD-NabanitaNeural", rateOffset: -4, pitchOffsetHz: 0 },
   "bn-bd-mim-creator": { edgeVoice: "bn-BD-NabanitaNeural", rateOffset: 8, pitchOffsetHz: 10 },
@@ -125,6 +106,7 @@ function polishBanglaProsody(text: string): string {
 }
 
 let cachedEdgeTtsBin: string | null | undefined;
+let cachedEspeakBin: string | null | undefined;
 let cachedFfmpegBin: string | null | undefined;
 
 async function findEdgeTtsBinary(): Promise<string | null> {
@@ -140,6 +122,22 @@ async function findEdgeTtsBinary(): Promise<string | null> {
     }
   }
   cachedEdgeTtsBin = null;
+  return null;
+}
+
+async function findEspeakBinary(): Promise<string | null> {
+  if (cachedEspeakBin !== undefined) return cachedEspeakBin;
+  const candidates = ["espeak-ng", "espeak", "/usr/bin/espeak-ng", "/usr/bin/espeak"];
+  for (const bin of candidates) {
+    try {
+      await execFileAsync(bin, ["--version"], { timeout: 3000 });
+      cachedEspeakBin = bin;
+      return bin;
+    } catch {
+      // try next
+    }
+  }
+  cachedEspeakBin = null;
   return null;
 }
 
@@ -220,7 +218,7 @@ function buildSmartLocalPlan(input: {
       musicTrackId,
       transitions,
       subtitles: cues,
-      editingNotes: "Generated with built-in smart director (no paid API key required).",
+      editingNotes: "Generated offline with built-in smart director (zero API keys required).",
     };
   }
 
@@ -244,7 +242,7 @@ function buildSmartLocalPlan(input: {
     musicTrackId,
     transitions,
     subtitles: cues,
-    editingNotes: "Generated with built-in smart director (no paid API key required).",
+    editingNotes: "Generated offline with built-in smart director (zero API keys required).",
   };
 }
 
@@ -256,13 +254,18 @@ function extractErrorDetails(error: unknown): { status: number; message: string 
 }
 
 app.get("/api/health", async (_req, res) => {
-  const [edgeTtsBin, ffmpegBin] = await Promise.all([findEdgeTtsBinary(), findFfmpegBinary()]);
+  const [edgeTtsBin, espeakBin, ffmpegBin] = await Promise.all([
+    findEdgeTtsBinary(),
+    findEspeakBinary(),
+    findFfmpegBinary(),
+  ]);
   res.json({
     ok: true,
-    hasApiKey: hasGeminiKey(),
+    offline: true,
     hasEdgeTts: Boolean(edgeTtsBin),
+    hasEspeak: Boolean(espeakBin),
     hasFfmpeg: Boolean(ffmpegBin),
-    mode: edgeTtsBin ? "self_hosted_free_neural" : hasGeminiKey() ? "gemini" : "browser_preview",
+    mode: edgeTtsBin ? "offline_neural_tts" : espeakBin ? "offline_espeak_tts" : "browser_local",
   });
 });
 
@@ -531,8 +534,10 @@ app.post("/api/voice/generate", async (req, res) => {
     });
   } catch (error) {
     const details = extractErrorDetails(error);
-    res.status(details.status).json({
+    const isMissingBinary = /not installed on this host/i.test(details.message);
+    res.status(isMissingBinary ? 503 : details.status).json({
       error: details.message,
+      code: isMissingBinary ? "OFFLINE_TTS_MISSING" : undefined,
       generation_status: "failed",
     });
   }
@@ -547,7 +552,6 @@ app.post("/api/ai/plan-edit", async (req, res) => {
       vibe = "Luxury Minimal",
       clipCount = 3,
       durationSeconds = 12,
-      brandName = "",
       language = "bn-BD",
     } = req.body ?? {};
 
@@ -556,127 +560,17 @@ app.post("/api/ai/plan-edit", async (req, res) => {
       return;
     }
 
-    // Free built-in smart director whenever no paid Gemini API key is set
-    if (!hasGeminiKey()) {
-      const plan = buildSmartLocalPlan({
-        productName,
-        offerText: String(offerText || ""),
-        platform: String(platform),
-        vibe: String(vibe),
-        clipCount: Number(clipCount),
-        durationSeconds: Number(durationSeconds),
-        language: String(language),
-      });
-      res.json({ plan, engine: "local_free" });
-      return;
-    }
-
-    const ai = getAiClient();
-    const safeClipCount = Math.max(1, Math.min(8, Number(clipCount) || 3));
-    const safeDuration = Math.max(6, Math.min(60, Number(durationSeconds) || 12));
-    const isBangla = language === "bn-BD";
-
-    const prompt = [
-      `Create a high-converting e-commerce short-form video edit plan for ${platform}.`,
-      `Language: ${isBangla ? "Bangladeshi Bangla (বাংলাদেশী বাংলা, natural Dhaka marketing tone)" : "English"}`,
-      `Product: ${productName.trim().slice(0, 140)}`,
-      brandName ? `Brand: ${String(brandName).trim().slice(0, 80)}` : "",
-      offerText ? `Offer / CTA: ${String(offerText).trim().slice(0, 140)}` : "",
-      `Creative Direction / Vibe: ${String(vibe).trim().slice(0, 80)}`,
-      `Number of video clips: ${safeClipCount}`,
-      `Target total duration: ${safeDuration} seconds.`,
-      `Select transition types strictly from: whip_pan, zoom_punch, glitch_flash, film_burn, cross_dissolve, slide_push, morph_blur, iris_reveal.`,
-      `Select filterPreset strictly from: original, studio_crisp, golden_hour, noir_luxe, warm_film, cool_editorial, vibrant_pop, matte_vintage.`,
-      `Select musicTrackId strictly from: minimal_pulse, luxury_groove, upbeat_retail, bass_drop, ambient_atelier.`,
-      `Select voiceId strictly from: ${isBangla ? "bn-BD-NabanitaNeural, bn-BD-PradeepNeural" : "en-US-AriaNeural, en-US-GuyNeural, Kore, Puck, Charon"}.`,
-      `Provide 4 short, punchy subtitle cues covering 0 to ${safeDuration} seconds seamlessly.`,
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    const interaction = await ai.interactions.create({
-      model: "gemini-helium",
-      system_instruction:
-        "You are a senior e-commerce video director for Bangladesh and global Reels/TikTok ads. Return crisp copy with zero hashtags or emojis.",
-      input: prompt,
-      store: false,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: {
-          type: "object",
-          properties: {
-            coverHeadline: { type: "string" },
-            coverSubhead: { type: "string" },
-            voiceoverScript: { type: "string" },
-            voiceId: { type: "string" },
-            voiceToneStyle: { type: "string" },
-            filterPreset: { type: "string" },
-            musicTrackId: { type: "string" },
-            transitions: { type: "array", items: { type: "string" } },
-            subtitles: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  start: { type: "number" },
-                  end: { type: "number" },
-                  text: { type: "string" },
-                  highlightWord: { type: "string" },
-                },
-                required: ["start", "end", "text"],
-              },
-            },
-            editingNotes: { type: "string" },
-          },
-          required: [
-            "coverHeadline",
-            "coverSubhead",
-            "voiceoverScript",
-            "voiceId",
-            "voiceToneStyle",
-            "filterPreset",
-            "musicTrackId",
-            "transitions",
-            "subtitles",
-            "editingNotes",
-          ],
-        },
-      },
+    const plan = buildSmartLocalPlan({
+      productName: productName.trim(),
+      offerText: String(offerText || ""),
+      platform: String(platform),
+      vibe: String(vibe),
+      clipCount: Number(clipCount),
+      durationSeconds: Number(durationSeconds),
+      language: String(language),
     });
-
-    const rawJson = interaction.output_text?.trim();
-    if (!rawJson) {
-      const plan = buildSmartLocalPlan({
-        productName,
-        offerText: String(offerText || ""),
-        platform: String(platform),
-        vibe: String(vibe),
-        clipCount: Number(clipCount),
-        durationSeconds: Number(durationSeconds),
-        language: String(language),
-      });
-      res.json({ plan, engine: "local_free" });
-      return;
-    }
-
-    res.json({ plan: JSON.parse(rawJson), engine: "gemini" });
+    res.json({ plan, engine: "offline_local" });
   } catch (error) {
-    // Gracefully fall back to free local director if upstream key/quota fails
-    const { productName, offerText = "", platform = "Instagram Reels", vibe = "Luxury Minimal", clipCount = 3, durationSeconds = 12, language = "bn-BD" } = req.body ?? {};
-    if (productName) {
-      const plan = buildSmartLocalPlan({
-        productName: String(productName),
-        offerText: String(offerText),
-        platform: String(platform),
-        vibe: String(vibe),
-        clipCount: Number(clipCount),
-        durationSeconds: Number(durationSeconds),
-        language: String(language),
-      });
-      res.json({ plan, engine: "local_free" });
-      return;
-    }
     const details = extractErrorDetails(error);
     res.status(details.status).json({ error: details.message });
   }
@@ -699,32 +593,33 @@ app.post("/api/ai/voiceover", async (req, res) => {
     }
 
     const requestedVoice = String(voice);
-    const persona = VOICE_PERSONA_MAP[requestedVoice];
+    const persona = VOICE_PERSONA_MAP[requestedVoice] ?? VOICE_PERSONA_MAP["bn-bd-nabanita-luxe"];
     const safeScript = polishBanglaProsody(script).slice(0, 1400);
 
-    // 1. Free Self-Hosted Neural Voice (edge-tts — Bangladeshi Bangla personas & English, ZERO API key!)
-    if (persona) {
-      const bin = await findEdgeTtsBinary();
-      if (!bin) {
-        res.status(503).json({
-          error:
-            "Free local voice engine (edge-tts) is not installed on this host yet. Click 'Instant Browser Voice Preview' below to hear it right away, or run the Ubuntu installer.",
-          code: "EDGE_TTS_MISSING",
-        });
-        return;
-      }
+    const rawRate = Number.isFinite(Number(ratePct)) ? Number(ratePct) : persona.rateOffset;
+    const rawPitch = Number.isFinite(Number(pitchHz)) ? Number(pitchHz) : persona.pitchOffsetHz;
+    const clampedRate = Math.max(-35, Math.min(45, Math.round(rawRate)));
+    const clampedPitch = Math.max(-50, Math.min(50, Math.round(rawPitch)));
+    const rateArg = `${clampedRate >= 0 ? "+" : ""}${clampedRate}%`;
+    const pitchArg = `${clampedPitch >= 0 ? "+" : ""}${clampedPitch}Hz`;
 
-      const rawRate = Number.isFinite(Number(ratePct)) ? Number(ratePct) : persona.rateOffset;
-      const rawPitch = Number.isFinite(Number(pitchHz)) ? Number(pitchHz) : persona.pitchOffsetHz;
-      const clampedRate = Math.max(-35, Math.min(45, Math.round(rawRate)));
-      const clampedPitch = Math.max(-50, Math.min(50, Math.round(rawPitch)));
-      const rateArg = `${clampedRate >= 0 ? "+" : ""}${clampedRate}%`;
-      const pitchArg = `${clampedPitch >= 0 ? "+" : ""}${clampedPitch}Hz`;
+    const edgeBin = await findEdgeTtsBinary();
+    const espeakBin = await findEspeakBinary();
 
+    if (!edgeBin && !espeakBin) {
+      res.status(503).json({
+        error:
+          "Local voice engine (edge-tts / espeak-ng) is not installed on this host yet. Click 'Instant Browser Voice Preview' below or choose a Default Original Audio Preset.",
+        code: "OFFLINE_TTS_MISSING",
+      });
+      return;
+    }
+
+    if (edgeBin) {
       const tmpFile = path.join(os.tmpdir(), `cutframe-vo-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`);
       try {
         await execFileAsync(
-          bin,
+          edgeBin,
           [
             "--voice",
             persona.edgeVoice,
@@ -744,58 +639,42 @@ app.post("/api/ai/voiceover", async (req, res) => {
           mimeType: "audio/mpeg",
           voice: requestedVoice,
           edgeVoice: persona.edgeVoice,
-          engine: "edge_tts_free",
+          engine: "offline_neural_tts",
           toneStyle,
         });
         return;
+      } catch (edgeErr) {
+        if (!espeakBin) throw edgeErr;
       } finally {
         await fs.promises.unlink(tmpFile).catch(() => {});
       }
     }
 
-    // 2. Optional Gemini TTS (if user configures GEMINI_API_KEY)
-    if (!hasGeminiKey()) {
-      res.status(400).json({
-        error:
-          "That voice requires an optional Gemini API key. Select a Free voice (Nabanita বা প্রদীপ) to generate voice-overs with zero API cost.",
-      });
-      return;
+    if (espeakBin) {
+      const tmpWav = path.join(os.tmpdir(), `cutframe-espeak-${Date.now()}-${Math.random().toString(36).slice(2)}.wav`);
+      const isEnglish = String(language).startsWith("en") || persona.edgeVoice.startsWith("en-");
+      const wpm = Math.max(105, Math.min(200, Math.round(145 * (1 + clampedRate / 100))));
+      const pitchVal = Math.max(20, Math.min(85, Math.round(50 + clampedPitch * 0.4)));
+      try {
+        await execFileAsync(
+          espeakBin,
+          ["-v", isEnglish ? "en-us" : "bn", "-s", String(wpm), "-p", String(pitchVal), "-w", tmpWav, safeScript],
+          { timeout: 25000 }
+        );
+        const wavBuf = await fs.promises.readFile(tmpWav);
+        res.json({
+          audioBase64: wavBuf.toString("base64"),
+          mimeType: "audio/wav",
+          voice: requestedVoice,
+          edgeVoice: isEnglish ? "espeak-en" : "espeak-bn",
+          engine: "offline_espeak_tts",
+          toneStyle,
+        });
+        return;
+      } finally {
+        await fs.promises.unlink(tmpWav).catch(() => {});
+      }
     }
-
-    const safeVoice = GEMINI_VOICES.has(requestedVoice) ? requestedVoice : "Kore";
-    const safeStyle = String(toneStyle || "Warm commercial narrator").trim().slice(0, 160);
-    const safeLanguage = String(language || "en-US").trim().slice(0, 16);
-
-    const audioAi = getAudioAiClient();
-    const interaction = await audioAi.interactions.create({
-      model: "gemini-3.8-flash-lite-tts",
-      input: [
-        {
-          type: "text",
-          text: safeScript,
-          annotations: [{ type: "speech_metadata", style: safeStyle }],
-        },
-      ],
-      response_format: { type: "audio" },
-      generation_config: {
-        speech_config: [{ language: safeLanguage, voice: safeVoice }],
-      },
-      store: false,
-    });
-
-    const audio = interaction.output_audio;
-    if (!audio?.data) {
-      res.status(502).json({ error: "Voice synthesis returned no audio data. Please retry." });
-      return;
-    }
-
-    res.json({
-      audioBase64: audio.data,
-      mimeType: audio.mime_type || "audio/wav",
-      voice: safeVoice,
-      engine: "gemini",
-      toneStyle: safeStyle,
-    });
   } catch (error) {
     const details = extractErrorDetails(error);
     res.status(details.status).json({ error: details.message });
