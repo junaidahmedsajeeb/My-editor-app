@@ -1,0 +1,6 @@
+{
+  "name": "Cutframe Studio",
+  "description": "AI-powered e-commerce video editor for Reels, Shorts, and TikTok with custom filters, male/female voice-overs, pitch and tone tuning, bass studio EQ with auto-sync, brand kits, and high-resolution export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

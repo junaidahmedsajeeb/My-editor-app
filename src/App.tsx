@@ -1,0 +1,1173 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Film,
+  Sliders,
+  ArrowLeftRight,
+  AudioWaveform,
+  Type,
+  Palette,
+  Play,
+  Pause,
+  SkipBack,
+  Volume2,
+  VolumeX,
+  Upload,
+  X,
+  Sparkles,
+  Server,
+} from "lucide-react";
+import type {
+  ActivePanel,
+  AiEditPlan,
+  AspectRatio,
+  BassEqSettings,
+  BrandKit,
+  ClipItem,
+  EditorState,
+  FilterPresetId,
+  FilterSettings,
+  MusicTrackId,
+  SubtitleCue,
+  TransitionType,
+} from "./types";
+import {
+  ASPECT_RATIO_DIMENSIONS,
+  BANGLA_SAMPLE_TEMPLATE,
+  BUILT_IN_TRACKS,
+  DEFAULT_BRAND_KIT,
+  DEFAULT_FILTER,
+  FILTER_PRESETS,
+  INITIAL_CLIPS,
+  INITIAL_SUBTITLES,
+} from "./data/presets";
+import { drawFrame, getTotalDuration, type LoadedMedia, type RenderAssets } from "./engine/renderCanvas";
+import { audioEngine } from "./engine/audioEngine";
+import { formatTimecode } from "./utils/exportUtils";
+import { LeftToolPanels } from "./components/LeftToolPanels";
+import { Timeline } from "./components/Timeline";
+import { AutoEditModal, ExportModal, ServerSetupModal } from "./components/Modals";
+
+const BRAND_KITS_STORAGE_KEY = "cutframe_brand_kits_v1";
+
+function loadSavedBrandKits(): BrandKit[] {
+  try {
+    const raw = localStorage.getItem(BRAND_KITS_STORAGE_KEY);
+    if (!raw) return [DEFAULT_BRAND_KIT];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : [DEFAULT_BRAND_KIT];
+  } catch {
+    return [DEFAULT_BRAND_KIT];
+  }
+}
+
+const TOOL_RAIL: Array<{ id: ActivePanel; label: string; icon: typeof Film }> = [
+  { id: "media", label: "Media", icon: Film },
+  { id: "filters", label: "Filters", icon: Sliders },
+  { id: "transitions", label: "Transitions", icon: ArrowLeftRight },
+  { id: "audio", label: "Voice & Bass", icon: AudioWaveform },
+  { id: "captions", label: "Captions", icon: Type },
+  { id: "brand", label: "Brand Kit", icon: Palette },
+];
+
+export default function App() {
+  const [state, setState] = useState<EditorState>({
+    projectName: "Solis Serum Launch Reel",
+    aspectRatio: "9:16",
+    clips: INITIAL_CLIPS,
+    filter: DEFAULT_FILTER,
+    subtitles: INITIAL_SUBTITLES,
+    subtitleSettings: {
+      enabled: true,
+      style: "kinetic",
+      fontSize: 48,
+      yPosition: 0.78,
+      textColor: "#FFFFFF",
+      highlightColor: "#FF5C35",
+      bgOpacity: 0.65,
+    },
+    voice: {
+      voiceId: "en-US-AriaNeural",
+      language: "en-US",
+      engine: "free_local",
+      toneStyle: "Soft, confident, poised luxury beauty commercial narrator with deliberate pacing",
+      script:
+        "Meet the radiance drop everyone is talking about. Cold-pressed botanical lipids for instant glass glow. Crafted in small batches, wrapped in matte stone. Shop the limited launch today with free shipping.",
+      audioUrl: null,
+      audioBase64: null,
+      volume: 1.0,
+      pitchSemitones: 0,
+      speed: 1.0,
+      warmth: 2,
+      presence: 3,
+      startOffset: 1.4,
+      enabled: true,
+    },
+    music: {
+      trackId: "luxury_groove",
+      customAudioUrl: null,
+      customTrackName: null,
+      bpm: 98,
+      volume: 0.42,
+      autoDuck: true,
+      autoSyncBeats: false,
+      enabled: true,
+    },
+    bassEq: {
+      subBass: 6,
+      punchBass: 4,
+      midClarity: -1,
+      trebleAir: 2,
+      drive: 16,
+      compressorEnabled: true,
+      presetName: "Deep Sub Reel",
+    },
+    brandKit: DEFAULT_BRAND_KIT,
+  });
+
+  const [savedBrandKits, setSavedBrandKits] = useState<BrandKit[]>(() => loadSavedBrandKits());
+  const [activePanel, setActivePanel] = useState<ActivePanel>("media");
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(INITIAL_CLIPS[0].id);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [autoEditOpen, setAutoEditOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [serverOpen, setServerOpen] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [isCompactViewport, setIsCompactViewport] = useState(
+    typeof window !== "undefined" ? window.innerWidth < 1024 : false
+  );
+  const [voiceGenerating, setVoiceGenerating] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [mediaRevision, setMediaRevision] = useState(0);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stateRef = useRef(state);
+  const currentTimeRef = useRef(currentTime);
+  const playStartPerfRef = useRef(0);
+  const playStartOffsetRef = useRef(0);
+  const quickUploadRef = useRef<HTMLInputElement | null>(null);
+
+  const assetsRef = useRef<RenderAssets>({
+    mediaMap: new Map<string, LoadedMedia>(),
+    logoImage: null,
+    coverImage: null,
+  });
+
+  stateRef.current = state;
+  currentTimeRef.current = currentTime;
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((prev) => (prev === msg ? null : prev)), 3200);
+  }, []);
+
+  // Load images/videos into cache whenever clips, logo, or cover change
+  useEffect(() => {
+    let active = true;
+    const assets = assetsRef.current;
+
+    const loadImage = (url: string, onLoad: (img: HTMLImageElement) => void) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        if (active) {
+          onLoad(img);
+          setMediaRevision((n) => n + 1);
+        }
+      };
+      img.src = url;
+    };
+
+    for (const clip of state.clips) {
+      if (assets.mediaMap.has(clip.src)) continue;
+      if (clip.kind === "video") {
+        const video = document.createElement("video");
+        video.src = clip.src;
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = "auto";
+        video.onloadeddata = () => {
+          if (active) {
+            assets.mediaMap.set(clip.src, video);
+            setMediaRevision((n) => n + 1);
+          }
+        };
+      } else {
+        loadImage(clip.src, (img) => assets.mediaMap.set(clip.src, img));
+      }
+    }
+
+    if (state.brandKit.logoUrl) {
+      loadImage(state.brandKit.logoUrl, (img) => {
+        assets.logoImage = img;
+      });
+    } else {
+      assets.logoImage = null;
+    }
+
+    if (state.brandKit.coverImageUrl) {
+      loadImage(state.brandKit.coverImageUrl, (img) => {
+        assets.coverImage = img;
+      });
+    } else {
+      assets.coverImage = null;
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [state.clips, state.brandKit.logoUrl, state.brandKit.coverImageUrl]);
+
+  // Live audio EQ updates during playback
+  useEffect(() => {
+    audioEngine.updateBassEq(state.bassEq);
+  }, [state.bassEq]);
+
+  useEffect(() => {
+    audioEngine.updateMixVolumes(
+      { ...state.music, enabled: state.music.enabled && !muted },
+      { ...state.voice, enabled: state.voice.enabled && !muted },
+      isPlaying && currentTime >= state.voice.startOffset
+    );
+  }, [state.music, state.voice, muted, isPlaying, currentTime]);
+
+  // Track responsive viewport breakpoint for adaptive preview scale & mobile drawer
+  useEffect(() => {
+    const onResize = () => setIsCompactViewport(window.innerWidth < 1024);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // Adaptive preview canvas dimensions (smooth on 2GB RAM / mobile while keeping full 720p/1080p/4K exports)
+  const ratioSpec = ASPECT_RATIO_DIMENSIONS[state.aspectRatio];
+  const previewScale = isCompactViewport
+    ? state.aspectRatio === "16:9"
+      ? 0.36
+      : 0.34
+    : state.aspectRatio === "16:9"
+      ? 0.5
+      : 0.48;
+  const canvasW = Math.round(ratioSpec.w * previewScale);
+  const canvasH = Math.round(ratioSpec.h * previewScale);
+
+  // Sync HTML5 video clip playback time when scrubbing
+  const syncVideoElements = useCallback((t: number, playing: boolean) => {
+    const s = stateRef.current;
+    const coverDur = s.brandKit.coverEnabled ? s.brandKit.coverDuration : 0;
+    let cursor = coverDur;
+    for (const clip of s.clips) {
+      const media = assetsRef.current.mediaMap.get(clip.src);
+      if (media instanceof HTMLVideoElement) {
+        const inRange = t >= cursor && t < cursor + clip.duration;
+        if (inRange) {
+          const target = Math.max(0, (clip.trimStart || 0) + (t - cursor));
+          if (Math.abs(media.currentTime - target) > 0.2) {
+            media.currentTime = target;
+          }
+          if (playing && media.paused) void media.play().catch(() => {});
+          if (!playing && !media.paused) media.pause();
+        } else if (!media.paused) {
+          media.pause();
+        }
+      }
+      cursor += clip.duration;
+    }
+  }, []);
+
+  // Draw current frame whenever paused state/time changes
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    syncVideoElements(currentTime, isPlaying);
+    drawFrame(ctx, state, currentTime, canvasW, canvasH, assetsRef.current);
+  }, [state, currentTime, isPlaying, canvasW, canvasH, mediaRevision, syncVideoElements]);
+
+  // Playback RAF loop
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    const total = getTotalDuration(stateRef.current);
+
+    const tick = () => {
+      const elapsed = playStartOffsetRef.current + (performance.now() - playStartPerfRef.current) / 1000;
+      const clamped = elapsed >= total ? 0 : elapsed;
+
+      if (elapsed >= total) {
+        // Loop seamlessly
+        playStartOffsetRef.current = 0;
+        playStartPerfRef.current = performance.now();
+        void audioEngine.startPlayback(
+          0,
+          total,
+          { ...stateRef.current.music, enabled: stateRef.current.music.enabled && !muted },
+          { ...stateRef.current.voice, enabled: stateRef.current.voice.enabled && !muted },
+          stateRef.current.bassEq
+        );
+      }
+
+      setCurrentTime(clamped);
+      syncVideoElements(clamped, true);
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext("2d");
+      if (ctx) {
+        drawFrame(ctx, stateRef.current, clamped, canvasW, canvasH, assetsRef.current);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying, canvasW, canvasH, muted, syncVideoElements]);
+
+  const togglePlay = useCallback(async () => {
+    if (isPlaying) {
+      audioEngine.stop();
+      setIsPlaying(false);
+      return;
+    }
+    const total = getTotalDuration(stateRef.current);
+    const startAt = currentTimeRef.current >= total - 0.1 ? 0 : currentTimeRef.current;
+    playStartOffsetRef.current = startAt;
+    playStartPerfRef.current = performance.now();
+    setCurrentTime(startAt);
+    setIsPlaying(true);
+    await audioEngine.startPlayback(
+      startAt,
+      total,
+      { ...stateRef.current.music, enabled: stateRef.current.music.enabled && !muted },
+      { ...stateRef.current.voice, enabled: stateRef.current.voice.enabled && !muted },
+      stateRef.current.bassEq
+    );
+  }, [isPlaying, muted]);
+
+  const handleSeek = useCallback(
+    async (time: number) => {
+      const total = getTotalDuration(stateRef.current);
+      const clamped = Math.max(0, Math.min(total, time));
+      setCurrentTime(clamped);
+      playStartOffsetRef.current = clamped;
+      playStartPerfRef.current = performance.now();
+      syncVideoElements(clamped, isPlaying);
+      if (isPlaying) {
+        await audioEngine.startPlayback(
+          clamped,
+          total,
+          { ...stateRef.current.music, enabled: stateRef.current.music.enabled && !muted },
+          { ...stateRef.current.voice, enabled: stateRef.current.voice.enabled && !muted },
+          stateRef.current.bassEq
+        );
+      }
+    },
+    [isPlaying, muted, syncVideoElements]
+  );
+
+  // Spacebar shortcut for play/pause when not typing in inputs
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.code === "Space") {
+        e.preventDefault();
+        void togglePlay();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [togglePlay]);
+
+  // Handlers
+  const handleAddMediaFiles = (files: FileList) => {
+    const added: ClipItem[] = [];
+    Array.from(files).forEach((file, i) => {
+      const url = URL.createObjectURL(file);
+      const isVideo = file.type.startsWith("video/");
+      added.push({
+        id: `clip-${Date.now()}-${i}`,
+        name: file.name.replace(/\.[^/.]+$/, ""),
+        kind: isVideo ? "video" : "image",
+        src: url,
+        duration: isVideo ? 4.0 : 3.0,
+        motion: isVideo ? "static" : "zoom-in",
+        transitionOut: "zoom_punch",
+        transitionDuration: 0.5,
+      });
+    });
+    if (added.length > 0) {
+      setState((prev) => ({ ...prev, clips: [...prev.clips, ...added] }));
+      setSelectedClipId(added[0].id);
+      showToast(`Added ${added.length} media clip${added.length > 1 ? "s" : ""}`);
+    }
+  };
+
+  const handleUploadCover = (file: File) => {
+    const url = URL.createObjectURL(file);
+    setState((prev) => ({
+      ...prev,
+      brandKit: { ...prev.brandKit, coverImageUrl: url, coverEnabled: true },
+    }));
+    void handleSeek(0.1);
+    showToast("Cover image updated");
+  };
+
+  const handleUploadLogo = (file: File) => {
+    const url = URL.createObjectURL(file);
+    setState((prev) => ({
+      ...prev,
+      brandKit: { ...prev.brandKit, logoUrl: url, logoEnabled: true },
+    }));
+    showToast("Brand logo uploaded");
+  };
+
+  const handleUploadCustomMusic = (file: File) => {
+    const url = URL.createObjectURL(file);
+    setState((prev) => ({
+      ...prev,
+      music: {
+        ...prev.music,
+        trackId: "custom",
+        customAudioUrl: url,
+        customTrackName: file.name.replace(/\.[^/.]+$/, ""),
+        enabled: true,
+      },
+    }));
+    showToast("Custom background music loaded");
+  };
+
+  const handleUploadCustomVoice = (file: File) => {
+    const url = URL.createObjectURL(file);
+    setState((prev) => ({
+      ...prev,
+      voice: {
+        ...prev.voice,
+        audioUrl: url,
+        audioBase64: null,
+        enabled: true,
+      },
+    }));
+    showToast("Custom voice-over audio loaded");
+  };
+
+  const handleLoadBanglaTemplate = () => {
+    const coverDur = state.brandKit.coverEnabled ? state.brandKit.coverDuration : 0;
+    setState((prev) => ({
+      ...prev,
+      projectName: "গ্লো সিরাম লঞ্চ রিল",
+      brandKit: {
+        ...prev.brandKit,
+        font: "Hind Siliguri",
+        coverHeadline: BANGLA_SAMPLE_TEMPLATE.coverHeadline,
+        coverSubhead: BANGLA_SAMPLE_TEMPLATE.coverSubhead,
+      },
+      voice: {
+        ...prev.voice,
+        voiceId: BANGLA_SAMPLE_TEMPLATE.voiceId,
+        language: "bn-BD",
+        engine: "free_local",
+        toneStyle: "Warm, poised Bangladeshi Dhaka luxury skincare commercial voice",
+        script: BANGLA_SAMPLE_TEMPLATE.script,
+        audioUrl: null,
+        audioBase64: null,
+      },
+      subtitles: BANGLA_SAMPLE_TEMPLATE.subtitles.map((cue, idx) => ({
+        id: `bn-sub-${Date.now()}-${idx}`,
+        start: Number(Math.max(0, coverDur + (cue.start - 1.4)).toFixed(2)),
+        end: Number(Math.max(0.5, coverDur + (cue.end - 1.4)).toFixed(2)),
+        text: cue.text,
+        highlightWord: cue.highlightWord,
+      })),
+    }));
+    showToast("Loaded Bangladeshi Bangla preset (বাংলা)");
+  };
+
+  const handleUpdateVoice = (patch: Partial<EditorState["voice"]>) => {
+    setState((prev) => {
+      const nextVoiceId = patch.voiceId ?? prev.voice.voiceId;
+      const isFreeVoice = nextVoiceId.startsWith("bn-") || nextVoiceId.startsWith("en-US-");
+      const nextEngine = patch.engine ?? (patch.voiceId ? (isFreeVoice ? "free_local" : "gemini") : prev.voice.engine);
+      const nextLanguage = patch.language ?? (patch.voiceId ? (nextVoiceId.startsWith("bn-") ? "bn-BD" : "en-US") : prev.voice.language);
+      return {
+        ...prev,
+        voice: {
+          ...prev.voice,
+          ...patch,
+          engine: nextEngine,
+          language: nextLanguage,
+        },
+      };
+    });
+  };
+
+  const synthesizeVoiceover = async (overrideScript?: string, overrideVoiceId?: string, overrideTone?: string) => {
+    setVoiceGenerating(true);
+    setVoiceError(null);
+    try {
+      const v = stateRef.current.voice;
+      const resolvedVoice = overrideVoiceId ?? v.voiceId;
+      const resolvedLanguage = resolvedVoice.startsWith("bn-") ? "bn-BD" : v.language;
+      const ratePct = Math.round((v.speed - 1) * 100);
+      const pitchHz = Math.round(v.pitchSemitones * 4);
+
+      const res = await fetch("/api/ai/voiceover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          script: overrideScript ?? v.script,
+          voice: resolvedVoice,
+          toneStyle: overrideTone ?? v.toneStyle,
+          language: resolvedLanguage,
+          ratePct,
+          pitchHz,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Voice generation failed.");
+      }
+      const dataUrl = `data:${data.mimeType || "audio/mpeg"};base64,${data.audioBase64}`;
+      setState((prev) => ({
+        ...prev,
+        voice: {
+          ...prev.voice,
+          audioUrl: dataUrl,
+          audioBase64: data.audioBase64,
+          enabled: true,
+        },
+      }));
+      showToast(`Generated ${data.voice} voice-over`);
+    } catch (err) {
+      setVoiceError(err instanceof Error ? err.message : "Could not synthesize voice-over.");
+    } finally {
+      setVoiceGenerating(false);
+    }
+  };
+
+  const handleApplyAiPlan = async (plan: AiEditPlan, generateVoiceNow: boolean) => {
+    const filterPreset = FILTER_PRESETS.find((f) => f.id === plan.filterPreset) ?? FILTER_PRESETS[2];
+    const musicTrack = BUILT_IN_TRACKS.find((t) => t.id === plan.musicTrackId) ?? BUILT_IN_TRACKS[1];
+    const coverDur = state.brandKit.coverEnabled ? state.brandKit.coverDuration : 0;
+    const isBanglaPlan = plan.voiceId.startsWith("bn-");
+    const isFreeVoice = isBanglaPlan || plan.voiceId.startsWith("en-US-");
+    const banglaFonts = new Set(["Hind Siliguri", "Anek Bangla", "Noto Sans Bengali", "Tiro Bangla"]);
+
+    setState((prev) => ({
+      ...prev,
+      brandKit: {
+        ...prev.brandKit,
+        font: isBanglaPlan && !banglaFonts.has(prev.brandKit.font) ? "Hind Siliguri" : prev.brandKit.font,
+        coverHeadline: plan.coverHeadline || prev.brandKit.coverHeadline,
+        coverSubhead: plan.coverSubhead || prev.brandKit.coverSubhead,
+      },
+      filter: {
+        ...prev.filter,
+        preset: filterPreset.id,
+        ...filterPreset.settings,
+        intensity: 0.9,
+      },
+      music: {
+        ...prev.music,
+        trackId: musicTrack.id,
+        bpm: musicTrack.bpm,
+        enabled: true,
+      },
+      clips: prev.clips.map((c, idx) => ({
+        ...c,
+        transitionOut: (plan.transitions[idx] as TransitionType) || c.transitionOut,
+      })),
+      voice: {
+        ...prev.voice,
+        script: plan.voiceoverScript || prev.voice.script,
+        voiceId: plan.voiceId || prev.voice.voiceId,
+        engine: isFreeVoice ? "free_local" : "gemini",
+        language: isBanglaPlan ? "bn-BD" : "en-US",
+        toneStyle: plan.voiceToneStyle || prev.voice.toneStyle,
+      },
+      subtitles: plan.subtitles.map((cue, idx) => ({
+        id: `ai-sub-${Date.now()}-${idx}`,
+        start: Number((coverDur + cue.start).toFixed(2)),
+        end: Number((coverDur + cue.end).toFixed(2)),
+        text: cue.text,
+        highlightWord: cue.highlightWord,
+      })),
+    }));
+
+    showToast("Edit plan applied to timeline");
+    if (generateVoiceNow && plan.voiceoverScript) {
+      setActivePanel("audio");
+      await synthesizeVoiceover(plan.voiceoverScript, plan.voiceId, plan.voiceToneStyle);
+    }
+  };
+
+  const handleAutoSyncBeats = () => {
+    const beatSec = 60 / Math.max(60, state.music.bpm);
+    const barHalf = beatSec * 4; // 4 beats per clip cut
+    const snappedDur = Number(Math.max(1.5, Math.min(5.0, barHalf)).toFixed(2));
+    const snappedTrans = Number(Math.max(0.28, Math.min(0.75, beatSec * 0.9)).toFixed(2));
+    setState((prev) => ({
+      ...prev,
+      music: { ...prev.music, autoSyncBeats: true },
+      clips: prev.clips.map((c) => ({
+        ...c,
+        duration: snappedDur,
+        transitionDuration: snappedTrans,
+      })),
+    }));
+    showToast(`Cuts synced to ${state.music.bpm} BPM (${snappedDur}s per clip)`);
+  };
+
+  const handleSaveBrandKit = () => {
+    const kitToSave: BrandKit = {
+      ...state.brandKit,
+      id: `kit-${Date.now()}`,
+    };
+    const next = [kitToSave, ...savedBrandKits.filter((k) => k.name !== kitToSave.name)].slice(0, 8);
+    setSavedBrandKits(next);
+    try {
+      localStorage.setItem(BRAND_KITS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore quota error
+    }
+    showToast(`Saved Brand Kit "${kitToSave.name}"`);
+  };
+
+  const handleDeleteBrandKit = (id: string) => {
+    const next = savedBrandKits.filter((k) => k.id !== id);
+    setSavedBrandKits(next);
+    try {
+      localStorage.setItem(BRAND_KITS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const totalDuration = getTotalDuration(state);
+
+  return (
+    <div className="h-screen w-screen overflow-hidden bg-[#0C0D10] text-[#F4F5F7] flex flex-col">
+      {/* Top Bar Contract: strictly 3 zones separated by gap-8 */}
+      <header className="h-[52px] shrink-0 px-4 lg:px-6 border-b border-white/8 bg-[#111318] flex items-center justify-between gap-4 lg:gap-8">
+        <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+          Cutframe Studio
+        </span>
+
+        <nav className="hidden md:flex items-center gap-6 text-[13px] font-medium text-[#A3AAB7]">
+          <button
+            type="button"
+            onClick={() => setAutoEditOpen(true)}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            Auto Edit
+          </button>
+          <button
+            type="button"
+            onClick={() => setActivePanel("audio")}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            Voice &amp; Bass
+          </button>
+          <button
+            type="button"
+            onClick={() => setActivePanel("brand")}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            Brand Kit
+          </button>
+          <button
+            type="button"
+            onClick={() => setServerOpen(true)}
+            className="hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            Server Setup
+          </button>
+        </nav>
+
+        <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.stop();
+              setIsPlaying(false);
+              setExportOpen(true);
+            }}
+            className="px-4 py-1.5 text-xs font-semibold text-white bg-[#FF5C35] hover:bg-[#E84D28] rounded-md transition-colors whitespace-nowrap shrink-0"
+          >
+            Export Video
+          </button>
+        </div>
+      </header>
+
+      {/* Main Studio Body */}
+      <div className="flex-1 min-h-0 flex overflow-hidden relative">
+        {/* Desktop Icon Tool Rail */}
+        <aside className="hidden lg:flex w-[70px] shrink-0 bg-[#0F1116] border-r border-white/8 py-2.5 flex-col items-center gap-1">
+          {TOOL_RAIL.map((tool) => {
+            const Icon = tool.icon;
+            const active = activePanel === tool.id;
+            return (
+              <button
+                key={tool.id}
+                type="button"
+                onClick={() => setActivePanel(tool.id)}
+                className={`w-[58px] py-2 rounded-lg flex flex-col items-center gap-1 text-[10px] font-medium transition-colors ${
+                  active
+                    ? "bg-[#FF5C35]/15 text-[#FF8A6B]"
+                    : "text-[#8E95A2] hover:text-white hover:bg-white/5"
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span className="truncate max-w-full leading-none">{tool.label}</span>
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* Desktop Active Tool Panel */}
+        <aside className="hidden lg:block w-[320px] shrink-0 bg-[#13151B] border-r border-white/8 overflow-y-auto studio-scroll">
+          <LeftToolPanels
+            activePanel={activePanel}
+            state={state}
+            savedBrandKits={savedBrandKits}
+            selectedClipId={selectedClipId}
+            isPlaying={isPlaying}
+            onSelectClip={setSelectedClipId}
+            onAddMediaFiles={handleAddMediaFiles}
+            onUploadCover={handleUploadCover}
+            onUploadLogo={handleUploadLogo}
+            onUploadCustomMusic={handleUploadCustomMusic}
+            onUploadCustomVoice={handleUploadCustomVoice}
+            onUpdateClip={(id, patch) =>
+              setState((prev) => ({
+                ...prev,
+                clips: prev.clips.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+              }))
+            }
+            onMoveClip={(id, dir) =>
+              setState((prev) => {
+                const idx = prev.clips.findIndex((c) => c.id === id);
+                const nextIdx = idx + dir;
+                if (idx < 0 || nextIdx < 0 || nextIdx >= prev.clips.length) return prev;
+                const copy = [...prev.clips];
+                const [item] = copy.splice(idx, 1);
+                copy.splice(nextIdx, 0, item);
+                return { ...prev, clips: copy };
+              })
+            }
+            onDeleteClip={(id) =>
+              setState((prev) => ({
+                ...prev,
+                clips: prev.clips.length > 1 ? prev.clips.filter((c) => c.id !== id) : prev.clips,
+              }))
+            }
+            onApplyTransitionAll={(type) => {
+              setState((prev) => ({
+                ...prev,
+                clips: prev.clips.map((c) => ({ ...c, transitionOut: type })),
+              }));
+              showToast(`Applied ${type.replace("_", " ")} to all cuts`);
+            }}
+            onUpdateFilter={(patch: Partial<FilterSettings>) =>
+              setState((prev) => ({ ...prev, filter: { ...prev.filter, ...patch } }))
+            }
+            onSelectFilterPreset={(presetId: FilterPresetId) => {
+              const found = FILTER_PRESETS.find((p) => p.id === presetId);
+              if (!found) return;
+              setState((prev) => ({
+                ...prev,
+                filter: { preset: presetId, intensity: 1, ...found.settings },
+              }));
+            }}
+            onSaveCustomFilter={(name) => {
+              const saved = { id: `flt-${Date.now()}`, name, settings: { ...state.filter } };
+              setState((prev) => ({
+                ...prev,
+                brandKit: {
+                  ...prev.brandKit,
+                  savedFilters: [...prev.brandKit.savedFilters, saved],
+                },
+              }));
+              showToast(`Saved filter "${name}" to Brand Kit`);
+            }}
+            onUpdateVoice={handleUpdateVoice}
+            onGenerateVoiceover={() => synthesizeVoiceover()}
+            voiceGenerating={voiceGenerating}
+            voiceError={voiceError}
+            onUpdateMusic={(patch) => setState((prev) => ({ ...prev, music: { ...prev.music, ...patch } }))}
+            onSelectMusicTrack={(trackId) => {
+              const meta = BUILT_IN_TRACKS.find((t) => t.id === trackId);
+              setState((prev) => ({
+                ...prev,
+                music: {
+                  ...prev.music,
+                  trackId,
+                  bpm: meta?.bpm ?? prev.music.bpm,
+                  enabled: trackId !== "none",
+                },
+              }));
+            }}
+            onAutoSyncBeats={handleAutoSyncBeats}
+            onUpdateBassEq={(patch: Partial<BassEqSettings>) =>
+              setState((prev) => ({ ...prev, bassEq: { ...prev.bassEq, ...patch } }))
+            }
+            onUpdateSubtitles={(cues: SubtitleCue[]) => setState((prev) => ({ ...prev, subtitles: cues }))}
+            onUpdateSubtitleSettings={(patch) =>
+              setState((prev) => ({
+                ...prev,
+                subtitleSettings: { ...prev.subtitleSettings, ...patch },
+              }))
+            }
+            onUpdateBrandKit={(patch) =>
+              setState((prev) => ({ ...prev, brandKit: { ...prev.brandKit, ...patch } }))
+            }
+            onSaveBrandKit={handleSaveBrandKit}
+            onLoadBrandKit={(kit) => {
+              setState((prev) => ({ ...prev, brandKit: { ...kit } }));
+              showToast(`Loaded "${kit.name}"`);
+            }}
+            onDeleteBrandKit={handleDeleteBrandKit}
+            onLoadBanglaTemplate={handleLoadBanglaTemplate}
+          />
+        </aside>
+
+        {/* Center Preview Viewport */}
+        <main className="flex-1 min-w-0 bg-[#0C0D10] flex flex-col">
+          {/* Format Switcher & Project Name Toolbar */}
+          <div className="h-11 shrink-0 px-3 sm:px-5 border-b border-white/6 flex items-center justify-between gap-2 sm:gap-4">
+            <input
+              type="text"
+              value={state.projectName}
+              onChange={(e) => setState((prev) => ({ ...prev, projectName: e.target.value }))}
+              aria-label="Project name"
+              className="hidden sm:block bg-transparent text-xs font-medium text-[#E5E7EB] hover:text-white focus:outline-none truncate max-w-[220px]"
+            />
+
+            <div className="flex items-center gap-0.5 sm:gap-1 p-0.5 rounded-lg bg-[#15181F] border border-white/8">
+              {(["9:16", "4:5", "1:1", "16:9"] as AspectRatio[]).map((ratio) => {
+                const active = state.aspectRatio === ratio;
+                return (
+                  <button
+                    key={ratio}
+                    type="button"
+                    onClick={() => setState((prev) => ({ ...prev, aspectRatio: ratio }))}
+                    className={`px-2 sm:px-2.5 py-1 text-[11px] font-medium font-mono tabular-nums rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                      active ? "bg-white/14 text-white" : "text-[#8E95A2] hover:text-white"
+                    }`}
+                    title={ASPECT_RATIO_DIMENSIONS[ratio].platform}
+                  >
+                    {ratio}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => quickUploadRef.current?.click()}
+              className="flex items-center gap-1.5 text-xs text-[#A3AAB7] hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Import Media</span>
+              <span className="sm:hidden">Import</span>
+            </button>
+            <input
+              ref={quickUploadRef}
+              type="file"
+              accept="image/*,video/*"
+              multiple
+              className="hidden"
+              onChange={(e) => e.target.files && handleAddMediaFiles(e.target.files)}
+            />
+          </div>
+
+          {/* Canvas Stage */}
+          <div className="flex-1 min-h-0 flex items-center justify-center p-5 overflow-hidden relative">
+            <div className="relative h-full max-h-full flex items-center justify-center">
+              <canvas
+                ref={canvasRef}
+                width={canvasW}
+                height={canvasH}
+                className="max-h-full max-w-full rounded-lg shadow-[0_24px_60px_rgba(0,0,0,0.72)] border border-white/10 bg-black object-contain"
+                style={{ aspectRatio: `${canvasW} / ${canvasH}` }}
+              />
+            </div>
+
+            {toast && (
+              <div className="absolute top-4 right-5 px-3.5 py-2 rounded-lg bg-[#1A1E27] border border-white/15 text-xs text-white shadow-xl">
+                {toast}
+              </div>
+            )}
+          </div>
+
+          {/* Mobile quick scrub bar */}
+          <div className="lg:hidden px-4 pt-2 pb-1 bg-[#0F1116] border-t border-white/6 flex items-center gap-2.5">
+            <input
+              type="range"
+              min={0}
+              max={totalDuration}
+              step={0.05}
+              value={currentTime}
+              aria-label="Scrub video timeline"
+              onChange={(e) => void handleSeek(parseFloat(e.target.value))}
+              className="studio-slider flex-1"
+            />
+            <button
+              type="button"
+              onClick={() => setAutoEditOpen(true)}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white/8 text-[11px] font-medium text-white shrink-0 whitespace-nowrap"
+            >
+              <Sparkles className="w-3 h-3 text-[#FF8A6B]" />
+              AI Edit
+            </button>
+            <button
+              type="button"
+              onClick={() => setServerOpen(true)}
+              aria-label="Server setup guide"
+              className="p-1.5 rounded-md bg-white/8 text-[#D1D5DB] shrink-0"
+            >
+              <Server className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Playback Transport Bar */}
+          <div className="h-12 shrink-0 px-4 lg:px-5 lg:border-t lg:border-white/6 bg-[#0F1116] flex items-center justify-between gap-3">
+            <div className="hidden sm:block text-[11px] text-[#8E95A2] whitespace-nowrap truncate">
+              {ASPECT_RATIO_DIMENSIONS[state.aspectRatio].platform} · {state.filter.preset.replace(/_/g, " ")}
+            </div>
+
+            <div className="flex items-center gap-2.5 lg:gap-3 shrink-0 mx-auto sm:mx-0">
+              <button
+                type="button"
+                onClick={() => void handleSeek(0)}
+                aria-label="Restart from beginning"
+                className="p-2 lg:p-1.5 text-[#A3AAB7] hover:text-white rounded-md transition-colors"
+              >
+                <SkipBack className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void togglePlay()}
+                aria-label={isPlaying ? "Pause preview" : "Play preview"}
+                className="w-9 h-9 lg:w-8 lg:h-8 rounded-full bg-white text-[#0C0D10] hover:bg-[#FF5C35] hover:text-white flex items-center justify-center transition-colors"
+              >
+                {isPlaying ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current ml-0.5" />}
+              </button>
+              <span className="font-mono tabular-nums text-xs text-[#E5E7EB] w-[96px] text-center">
+                {formatTimecode(currentTime)} <span className="text-[#6E7685]">/ {formatTimecode(totalDuration)}</span>
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMuted((m) => !m)}
+                aria-label={muted ? "Unmute audio" : "Mute audio"}
+                className="p-2 lg:p-1.5 text-[#A3AAB7] hover:text-white rounded-md transition-colors"
+              >
+                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+        </main>
+
+        {/* Mobile Slide-Up Tool Drawer */}
+        {mobileDrawerOpen && (
+          <div
+            className="lg:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-xs flex flex-col justify-end"
+            onClick={() => setMobileDrawerOpen(false)}
+          >
+            <div
+              className="w-full max-h-[72vh] bg-[#13151B] border-t border-white/12 rounded-t-2xl flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="h-11 px-4 border-b border-white/8 flex items-center justify-between shrink-0">
+                <span className="text-xs font-semibold text-white">
+                  {TOOL_RAIL.find((t) => t.id === activePanel)?.label ?? "Editor"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileDrawerOpen(false)}
+                  aria-label="Close panel"
+                  className="p-1.5 text-[#8E95A2] hover:text-white rounded-md"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto studio-scroll">
+                <LeftToolPanels
+                  activePanel={activePanel}
+                  state={state}
+                  savedBrandKits={savedBrandKits}
+                  selectedClipId={selectedClipId}
+                  isPlaying={isPlaying}
+                  onSelectClip={setSelectedClipId}
+                  onAddMediaFiles={handleAddMediaFiles}
+                  onUploadCover={handleUploadCover}
+                  onUploadLogo={handleUploadLogo}
+                  onUploadCustomMusic={handleUploadCustomMusic}
+                  onUploadCustomVoice={handleUploadCustomVoice}
+                  onUpdateClip={(id, patch) =>
+                    setState((prev) => ({
+                      ...prev,
+                      clips: prev.clips.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+                    }))
+                  }
+                  onMoveClip={(id, dir) =>
+                    setState((prev) => {
+                      const idx = prev.clips.findIndex((c) => c.id === id);
+                      const nextIdx = idx + dir;
+                      if (idx < 0 || nextIdx < 0 || nextIdx >= prev.clips.length) return prev;
+                      const copy = [...prev.clips];
+                      const [item] = copy.splice(idx, 1);
+                      copy.splice(nextIdx, 0, item);
+                      return { ...prev, clips: copy };
+                    })
+                  }
+                  onDeleteClip={(id) =>
+                    setState((prev) => ({
+                      ...prev,
+                      clips: prev.clips.length > 1 ? prev.clips.filter((c) => c.id !== id) : prev.clips,
+                    }))
+                  }
+                  onApplyTransitionAll={(type) => {
+                    setState((prev) => ({
+                      ...prev,
+                      clips: prev.clips.map((c) => ({ ...c, transitionOut: type })),
+                    }));
+                    showToast(`Applied ${type.replace("_", " ")} to all cuts`);
+                  }}
+                  onUpdateFilter={(patch: Partial<FilterSettings>) =>
+                    setState((prev) => ({ ...prev, filter: { ...prev.filter, ...patch } }))
+                  }
+                  onSelectFilterPreset={(presetId: FilterPresetId) => {
+                    const found = FILTER_PRESETS.find((p) => p.id === presetId);
+                    if (!found) return;
+                    setState((prev) => ({
+                      ...prev,
+                      filter: { preset: presetId, intensity: 1, ...found.settings },
+                    }));
+                  }}
+                  onSaveCustomFilter={(name) => {
+                    const saved = { id: `flt-${Date.now()}`, name, settings: { ...state.filter } };
+                    setState((prev) => ({
+                      ...prev,
+                      brandKit: {
+                        ...prev.brandKit,
+                        savedFilters: [...prev.brandKit.savedFilters, saved],
+                      },
+                    }));
+                    showToast(`Saved filter "${name}" to Brand Kit`);
+                  }}
+                  onUpdateVoice={handleUpdateVoice}
+                  onGenerateVoiceover={() => synthesizeVoiceover()}
+                  voiceGenerating={voiceGenerating}
+                  voiceError={voiceError}
+                  onUpdateMusic={(patch) => setState((prev) => ({ ...prev, music: { ...prev.music, ...patch } }))}
+                  onSelectMusicTrack={(trackId) => {
+                    const meta = BUILT_IN_TRACKS.find((t) => t.id === trackId);
+                    setState((prev) => ({
+                      ...prev,
+                      music: {
+                        ...prev.music,
+                        trackId,
+                        bpm: meta?.bpm ?? prev.music.bpm,
+                        enabled: trackId !== "none",
+                      },
+                    }));
+                  }}
+                  onAutoSyncBeats={handleAutoSyncBeats}
+                  onUpdateBassEq={(patch: Partial<BassEqSettings>) =>
+                    setState((prev) => ({ ...prev, bassEq: { ...prev.bassEq, ...patch } }))
+                  }
+                  onUpdateSubtitles={(cues: SubtitleCue[]) => setState((prev) => ({ ...prev, subtitles: cues }))}
+                  onUpdateSubtitleSettings={(patch) =>
+                    setState((prev) => ({
+                      ...prev,
+                      subtitleSettings: { ...prev.subtitleSettings, ...patch },
+                    }))
+                  }
+                  onUpdateBrandKit={(patch) =>
+                    setState((prev) => ({ ...prev, brandKit: { ...prev.brandKit, ...patch } }))
+                  }
+                  onSaveBrandKit={handleSaveBrandKit}
+                  onLoadBrandKit={(kit) => {
+                    setState((prev) => ({ ...prev, brandKit: { ...kit } }));
+                    showToast(`Loaded "${kit.name}"`);
+                  }}
+                  onDeleteBrandKit={handleDeleteBrandKit}
+                  onLoadBanglaTemplate={handleLoadBanglaTemplate}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Mobile Bottom Tool Tab Bar */}
+      <nav className="lg:hidden h-14 shrink-0 bg-[#0F1116] border-t border-white/8 grid grid-cols-6 px-1">
+        {TOOL_RAIL.map((tool) => {
+          const Icon = tool.icon;
+          const active = mobileDrawerOpen && activePanel === tool.id;
+          return (
+            <button
+              key={tool.id}
+              type="button"
+              onClick={() => {
+                setActivePanel(tool.id);
+                setMobileDrawerOpen(true);
+              }}
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+                active ? "text-[#FF8A6B]" : "text-[#8E95A2]"
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span className="truncate max-w-full px-0.5">{tool.label.split(" ")[0]}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Desktop Bottom Multi-Track Timeline */}
+      <div className="hidden lg:block">
+        <Timeline
+          state={state}
+          currentTime={currentTime}
+          selectedClipId={selectedClipId}
+          onSelectClip={setSelectedClipId}
+          onSeek={(t) => void handleSeek(t)}
+          onAddClipClick={() => quickUploadRef.current?.click()}
+          onDeleteClip={(id) =>
+            setState((prev) => ({
+              ...prev,
+              clips: prev.clips.length > 1 ? prev.clips.filter((c) => c.id !== id) : prev.clips,
+            }))
+          }
+          onUpdateTransition={(clipId, type) => {
+            setState((prev) => ({
+              ...prev,
+              clips: prev.clips.map((c) => (c.id === clipId ? { ...c, transitionOut: type } : c)),
+            }));
+            showToast(`Transition set to ${type.replace("_", " ")}`);
+          }}
+          onOpenPanel={(p) => setActivePanel(p)}
+        />
+      </div>
+
+      {/* Modals */}
+      <AutoEditModal
+        open={autoEditOpen}
+        onClose={() => setAutoEditOpen(false)}
+        state={state}
+        onApplyPlan={handleApplyAiPlan}
+      />
+      <ExportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        state={state}
+        assets={assetsRef.current}
+      />
+      <ServerSetupModal open={serverOpen} onClose={() => setServerOpen(false)} />
+    </div>
+  );
+}
