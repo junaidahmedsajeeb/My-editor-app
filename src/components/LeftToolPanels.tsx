@@ -13,36 +13,52 @@ import {
   RefreshCw,
   Mic,
   Sparkles,
+  Wand2,
   X,
+  Scissors,
+  Volume2,
+  Server,
 } from "lucide-react";
 import type {
   ActivePanel,
+  AdPresetBundle,
+  AutotuneGender,
+  AutotuneScale,
+  AutotuneSettings,
   BassEqSettings,
   BrandFont,
   BrandKit,
   ClipItem,
   EditorState,
+  ExtractedAudioPreset,
   FilterPresetId,
   FilterSettings,
   LiveSceneMode,
   LogoPosition,
   MusicTrackId,
+  ServerSavedPreset,
   SubtitleCue,
   TransitionType,
+  VoiceMasterPresetId,
 } from "../types";
 import {
+  AD_CAMPAIGN_PRESETS,
+  AUTOTUNE_SCALE_OPTIONS,
   BANGLA_CATEGORY_TEMPLATES,
   BASS_EQ_PRESETS,
+  BEXORABD_ASSETS,
   BUILT_IN_TRACKS,
+  EXTRACTED_AUDIO_PRESETS,
   FILTER_PRESETS,
   FONT_OPTIONS,
   LIVE_SCENE_MODES,
   SUBTITLE_STYLES,
   TRANSITIONS,
+  VOICE_MASTER_PRESETS,
   VOICE_OPTIONS,
   VOICE_TONE_PRESETS,
 } from "../data/presets";
-import { audioEngine } from "../engine/audioEngine";
+import type { AdAutocutPace, AutocutInsights } from "../engine/smartAutocut";
 import { downloadSrt } from "../utils/exportUtils";
 import { SpectrumMeter } from "./SpectrumMeter";
 
@@ -50,6 +66,9 @@ interface LeftToolPanelsProps {
   activePanel: ActivePanel;
   state: EditorState;
   savedBrandKits: BrandKit[];
+  customAdPresets: AdPresetBundle[];
+  serverPresets: ServerSavedPreset[];
+  serverPresetBusy: boolean;
   selectedClipId: string | null;
   isPlaying: boolean;
   onSelectClip: (id: string) => void;
@@ -68,12 +87,27 @@ interface LeftToolPanelsProps {
   onSelectFilterPreset: (presetId: FilterPresetId) => void;
   onSaveCustomFilter: (name: string) => void;
   onUpdateVoice: (patch: Partial<EditorState["voice"]>) => void;
+  onApplyExtractedAudio: (preset: ExtractedAudioPreset) => void;
   onGenerateVoiceover: () => Promise<void>;
   voiceGenerating: boolean;
   voiceError: string | null;
+  onTrimVoiceSilences: () => Promise<void>;
+  voiceTrimming: boolean;
+  isAuditioningVoice: boolean;
+  onToggleVoiceAudition: () => void;
   onUpdateMusic: (patch: Partial<EditorState["music"]>) => void;
   onSelectMusicTrack: (trackId: MusicTrackId) => void;
   onAutoSyncBeats: () => void;
+  onSmartAutoCut: (pace: AdAutocutPace) => Promise<void>;
+  autocutBusy: boolean;
+  autocutInsights: AutocutInsights | null;
+  onApplyBexoraTheme: (coverVariant?: "hero" | "emblem") => void;
+  onApplyAdPreset: (preset: AdPresetBundle) => void;
+  onSaveCustomAdPreset: (name: string) => void;
+  onDeleteCustomAdPreset: (id: string) => void;
+  onSavePresetToServer: (name: string) => Promise<void>;
+  onLoadServerPreset: (preset: ServerSavedPreset) => void;
+  onDeleteServerPreset: (id: string) => Promise<void>;
   onUpdateBassEq: (patch: Partial<BassEqSettings>) => void;
   onUpdateSubtitles: (cues: SubtitleCue[]) => void;
   onUpdateSubtitleSettings: (patch: Partial<EditorState["subtitleSettings"]>) => void;
@@ -125,7 +159,8 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
   const { activePanel, state } = props;
   const [audioTab, setAudioTab] = useState<"voice" | "music">("voice");
   const [customFilterName, setCustomFilterName] = useState("");
-  const [previewingVoice, setPreviewingVoice] = useState(false);
+  const [customAdPresetName, setCustomAdPresetName] = useState("");
+  const [serverPresetName, setServerPresetName] = useState("");
   const [recordingSample, setRecordingSample] = useState(false);
 
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
@@ -166,20 +201,6 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
     }
   };
 
-  const handleVoicePreview = async () => {
-    if (previewingVoice) {
-      audioEngine.stopVoiceOnly();
-      setPreviewingVoice(false);
-      return;
-    }
-    setPreviewingVoice(true);
-    try {
-      await audioEngine.previewVoiceOnly(state.voice);
-    } finally {
-      setTimeout(() => setPreviewingVoice(false), 3500);
-    }
-  };
-
   // --- MEDIA PANEL ---
   if (activePanel === "media") {
     return (
@@ -203,6 +224,61 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
             onChange={(e) => e.target.files && props.onAddMediaFiles(e.target.files)}
           />
         </div>
+
+        {/* Smart Normal Video -> Ad Video Auto-Cut */}
+        <div className="p-3 rounded-lg bg-[#0C0D10] border border-[#FF5C35]/35 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+              <Wand2 className="w-3.5 h-3.5 text-[#FF8A6B]" />
+              Smart Ad Auto-Cut
+            </span>
+            {props.autocutBusy && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF8A6B]" />}
+          </div>
+          <p className="text-[10px] text-[#8E95A2] leading-snug">
+            Turns any normal video or photos into high-retention Hook → Benefit → CTA ad cuts synced to beats.
+          </p>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { id: "viral_fast", label: "Viral Fast" },
+                { id: "balanced_ad", label: "Ad Funnel" },
+                { id: "luxury_story", label: "Luxury" },
+              ] as Array<{ id: AdAutocutPace; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={props.autocutBusy}
+                onClick={() => void props.onSmartAutoCut(opt.id)}
+                className="py-1.5 px-2 rounded-md bg-[#FF5C35]/15 hover:bg-[#FF5C35]/30 border border-[#FF5C35]/40 text-[10px] font-semibold text-white transition-colors disabled:opacity-50"
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          {props.autocutInsights && (
+            <div className="px-2 py-1.5 rounded bg-[#161922] border border-white/8 text-[10px] text-[#D1D5DB] leading-snug">
+              <span className="text-[#15C2B8] font-semibold">AI Analysis:</span> {props.autocutInsights.note}
+            </div>
+          )}
+        </div>
+
+        {/* One-Click Default BexoraBD Smart Theme */}
+        <button
+          type="button"
+          onClick={() => props.onApplyBexoraTheme("hero")}
+          className="w-full p-2.5 rounded-lg bg-white/4 hover:bg-white/8 border border-white/12 flex items-center gap-2.5 text-left transition-colors"
+        >
+          <img
+            src={BEXORABD_ASSETS.logo}
+            alt="BexoraBD"
+            className="w-10 h-7 rounded object-contain bg-white px-1 shrink-0"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-semibold text-white truncate">Apply BexoraBD Smart Theme</div>
+            <div className="text-[10px] text-[#F99D1C] truncate">1-click logo, cover &amp; smart colors</div>
+          </div>
+        </button>
 
         {/* Quick Cover & Logo uploaders */}
         <div className="grid grid-cols-2 gap-2">
@@ -695,6 +771,144 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
 
         {audioTab === "voice" ? (
           <div className="space-y-4">
+            {/* DEFAULT EXACT EXTRACTED AUDIO PRESETS */}
+            <div className="p-3 rounded-lg bg-[#0C0D10] border border-[#15C2B8]/45 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-white">Default Original Audio Presets</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#15C2B8]/15 text-[#15C2B8] font-medium">
+                  Exact Tone
+                </span>
+              </div>
+              <p className="text-[10px] text-[#8E95A2] leading-snug">
+                Original extracted voices from your uploaded videos with zero style or tone changes. Adjust playback speed anytime below.
+              </p>
+
+              <div className="space-y-1.5 max-h-[215px] overflow-y-auto studio-scroll pr-0.5">
+                {EXTRACTED_AUDIO_PRESETS.map((item) => {
+                  const active =
+                    state.voice.extractedPresetId === item.id || state.voice.audioUrl === item.audioUrl;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => props.onApplyExtractedAudio(item)}
+                      className={`w-full px-2.5 py-2 rounded-md border text-left transition-colors flex items-center justify-between gap-2 ${
+                        active
+                          ? "bg-[#15C2B8]/15 border-[#15C2B8] text-white"
+                          : "bg-white/4 border-white/10 text-[#D1D5DB] hover:border-white/25"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold truncate">{item.name}</div>
+                        <div className="text-[9px] text-[#8E95A2] truncate">
+                          {item.banglaName} · {item.durationSec.toFixed(1)}s
+                        </div>
+                      </div>
+                      <span className="text-[9px] font-mono text-[#15C2B8] shrink-0">
+                        {active ? "Active" : item.gender}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Quick Speed Controls (Fast / Slow without altering tone or style) */}
+              <div className="pt-2 border-t border-white/8 space-y-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-[#CBD1DB] font-medium">Audio Speed (Fast / Slow)</span>
+                  <span className="font-mono tabular-nums text-[#15C2B8]">
+                    {state.voice.speed.toFixed(2)}×
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {[
+                    { label: "0.85× Slow", speed: 0.85 },
+                    { label: "1.0× Exact", speed: 1.0 },
+                    { label: "1.15× Fast", speed: 1.15 },
+                    { label: "1.25× Ad", speed: 1.25 },
+                  ].map((sp) => (
+                    <button
+                      key={sp.label}
+                      type="button"
+                      onClick={() => props.onUpdateVoice({ speed: sp.speed })}
+                      className={`py-1 rounded text-[10px] font-medium border transition-colors ${
+                        Math.abs(state.voice.speed - sp.speed) < 0.02
+                          ? "bg-[#FF5C35]/20 border-[#FF5C35] text-white"
+                          : "bg-white/4 border-white/10 text-[#9CA3AF] hover:text-white"
+                      }`}
+                    >
+                      {sp.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="range"
+                  min={0.65}
+                  max={1.5}
+                  step={0.05}
+                  value={state.voice.speed}
+                  onChange={(e) => props.onUpdateVoice({ speed: parseFloat(e.target.value) })}
+                  className="studio-slider"
+                />
+              </div>
+            </div>
+
+            {/* Save Current Edited Audio & Video Preset directly on Server */}
+            <div className="p-3 rounded-lg bg-[#0C0D10] border border-white/12 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                  <Server className="w-3.5 h-3.5 text-[#F99D1C]" />
+                  Save Edited Audio/Video to Server
+                </span>
+                {props.serverPresetBusy && <Loader2 className="w-3 h-3 animate-spin text-[#F99D1C]" />}
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={serverPresetName}
+                  onChange={(e) => setServerPresetName(e.target.value)}
+                  placeholder="Preset name (e.g. Caller Ad 1.15x)"
+                  className="flex-1 min-w-0 px-2 py-1 rounded bg-[#13151B] border border-white/12 text-[11px] text-white placeholder:text-[#6E7685]"
+                />
+                <button
+                  type="button"
+                  disabled={props.serverPresetBusy}
+                  onClick={() => {
+                    const label = serverPresetName.trim() || `${state.projectName} Preset`;
+                    void props.onSavePresetToServer(label);
+                    setServerPresetName("");
+                  }}
+                  className="px-2.5 py-1 rounded bg-[#FF5C35] hover:bg-[#E84D28] disabled:opacity-50 text-[11px] font-semibold text-white whitespace-nowrap"
+                >
+                  Save
+                </button>
+              </div>
+              {props.serverPresets.length > 0 && (
+                <div className="space-y-1 pt-1 border-t border-white/8 max-h-[115px] overflow-y-auto studio-scroll">
+                  {props.serverPresets.map((sp) => (
+                    <div key={sp.id} className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => props.onLoadServerPreset(sp)}
+                        className="flex-1 min-w-0 px-2 py-1 rounded bg-white/5 hover:bg-white/12 text-left transition-colors"
+                      >
+                        <div className="text-[11px] font-medium text-white truncate">{sp.name}</div>
+                        <div className="text-[9px] text-[#8E95A2] truncate">{sp.summary}</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void props.onDeleteServerPreset(sp.id)}
+                        aria-label="Delete server preset"
+                        className="p-1 text-[#6E7685] hover:text-red-400"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* Quick Bangladeshi Bangla Template */}
             <button
               type="button"
@@ -950,19 +1164,91 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
             </button>
 
             {state.voice.audioUrl && (
-              <button
-                type="button"
-                onClick={handleVoicePreview}
-                className="w-full py-1.5 px-3 rounded-md bg-white/10 hover:bg-white/16 text-xs text-white flex items-center justify-center gap-1.5 transition-colors"
-              >
-                {previewingVoice ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                {previewingVoice ? "Stop Preview" : "Play Generated Track"}
-              </button>
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={props.onToggleVoiceAudition}
+                    className={`py-1.5 px-2.5 rounded-md text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors border ${
+                      props.isAuditioningVoice
+                        ? "bg-[#FF5C35] border-[#FF5C35] text-white"
+                        : "bg-white/10 hover:bg-white/16 border-white/12 text-white"
+                    }`}
+                  >
+                    {props.isAuditioningVoice ? <Square className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                    {props.isAuditioningVoice ? "Stop Monitor" : "Live Monitor"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={props.voiceTrimming}
+                    onClick={() => void props.onTrimVoiceSilences()}
+                    className="py-1.5 px-2.5 rounded-md bg-white/8 hover:bg-white/14 border border-white/12 text-[11px] font-medium text-[#E5E7EB] flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                  >
+                    {props.voiceTrimming ? <Loader2 className="w-3 h-3 animate-spin" /> : <Scissors className="w-3 h-3 text-[#15C2B8]" />}
+                    Clean &amp; Trim
+                  </button>
+                </div>
+              </div>
             )}
 
-            {/* Pitch & Voice Tuning */}
-            <div className="pt-3 border-t border-white/8 space-y-3.5">
-              <div className="text-xs font-semibold text-white">Voice Pitch &amp; Tone Tuning</div>
+            {/* Real-Time Auto-Preview + Broadcast Mastering Presets */}
+            <div className="p-3 rounded-lg bg-[#0C0D10] border border-[#15C2B8]/35 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-white">Broadcast Mastering Chain</span>
+                <label className="flex items-center gap-1.5 text-[10px] text-[#15C2B8] font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={state.voice.livePreview !== false}
+                    onChange={(e) => props.onUpdateVoice({ livePreview: e.target.checked })}
+                    className="accent-[#15C2B8]"
+                  />
+                  Live Auto-Preview
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {VOICE_MASTER_PRESETS.map((mp) => {
+                  const active = (state.voice.masterPreset ?? "exact_original") === mp.id;
+                  return (
+                    <button
+                      key={mp.id}
+                      type="button"
+                      title={mp.desc}
+                      onClick={() =>
+                        props.onUpdateVoice({
+                          masterPreset: mp.id as VoiceMasterPresetId,
+                          exactPassthrough: mp.id === "exact_original",
+                          warmth: mp.warmth,
+                          presence: mp.presence,
+                          exciter: mp.exciter,
+                          studioReverb: mp.studioReverb,
+                          vocalDouble: mp.vocalDouble,
+                          deNoise: mp.deNoise,
+                          autotune: { ...mp.autotune },
+                        })
+                      }
+                      className={`px-2 py-1 rounded text-[10px] font-medium border transition-colors ${
+                        active
+                          ? "bg-[#15C2B8]/20 border-[#15C2B8] text-white"
+                          : "bg-white/4 border-white/10 text-[#9CA3AF] hover:text-white"
+                      }`}
+                    >
+                      {mp.name}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] text-[#8E95A2] leading-snug">
+                {VOICE_MASTER_PRESETS.find((m) => m.id === (state.voice.masterPreset ?? "exact_original"))?.desc ??
+                  "Custom studio vocal chain · any change previews immediately"}
+              </p>
+            </div>
+
+            {/* Pitch, Tone & Pro Studio FX (Live Real-Time Updates) */}
+            <div className="pt-3 border-t border-white/8 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-white">Real-Time Voice &amp; Studio FX</span>
+                <span className="text-[10px] text-[#8E95A2]">Zero-lag DSP</span>
+              </div>
               <SliderField
                 label="Pitch Shift"
                 value={state.voice.pitchSemitones}
@@ -976,8 +1262,8 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
                 label="Speaking Speed"
                 value={state.voice.speed}
                 valueLabel={`${state.voice.speed.toFixed(2)}×`}
-                min={0.75}
-                max={1.4}
+                min={0.65}
+                max={1.5}
                 step={0.05}
                 onChange={(speed) => props.onUpdateVoice({ speed })}
               />
@@ -988,7 +1274,7 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
                 min={-8}
                 max={10}
                 step={1}
-                onChange={(warmth) => props.onUpdateVoice({ warmth })}
+                onChange={(warmth) => props.onUpdateVoice({ warmth, exactPassthrough: false, masterPreset: "custom" })}
               />
               <SliderField
                 label="Clarity Presence (3.2 kHz)"
@@ -997,7 +1283,43 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
                 min={-8}
                 max={10}
                 step={1}
-                onChange={(presence) => props.onUpdateVoice({ presence })}
+                onChange={(presence) => props.onUpdateVoice({ presence, exactPassthrough: false, masterPreset: "custom" })}
+              />
+              <SliderField
+                label="Harmonic Exciter (Shine)"
+                value={state.voice.exciter ?? 0}
+                valueLabel={`${Math.round(state.voice.exciter ?? 0)}%`}
+                min={0}
+                max={100}
+                step={2}
+                onChange={(exciter) => props.onUpdateVoice({ exciter, exactPassthrough: false, masterPreset: "custom" })}
+              />
+              <SliderField
+                label="De-Mud & Room Clean"
+                value={state.voice.deNoise ?? 0}
+                valueLabel={`${Math.round(state.voice.deNoise ?? 0)}%`}
+                min={0}
+                max={100}
+                step={2}
+                onChange={(deNoise) => props.onUpdateVoice({ deNoise, exactPassthrough: false, masterPreset: "custom" })}
+              />
+              <SliderField
+                label="Studio Room Reverb"
+                value={state.voice.studioReverb ?? 0}
+                valueLabel={`${Math.round(state.voice.studioReverb ?? 0)}%`}
+                min={0}
+                max={100}
+                step={2}
+                onChange={(studioReverb) => props.onUpdateVoice({ studioReverb, exactPassthrough: false, masterPreset: "custom" })}
+              />
+              <SliderField
+                label="Stereo Vocal Doubler"
+                value={state.voice.vocalDouble ?? 0}
+                valueLabel={`${Math.round(state.voice.vocalDouble ?? 0)}%`}
+                min={0}
+                max={100}
+                step={2}
+                onChange={(vocalDouble) => props.onUpdateVoice({ vocalDouble, exactPassthrough: false, masterPreset: "custom" })}
               />
               <SliderField
                 label="Voice Level"
@@ -1027,6 +1349,94 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
                 />
               </label>
             </div>
+
+            {/* Male & Female Studio Vocal Autotune */}
+            {(() => {
+              const aut: AutotuneSettings = state.voice.autotune ?? {
+                enabled: true,
+                gender: "auto",
+                scale: "commercial_pop",
+                retuneStrength: 58,
+                formantShift: 0,
+              };
+              const updateAut = (patch: Partial<AutotuneSettings>) =>
+                props.onUpdateVoice({ autotune: { ...aut, ...patch } });
+
+              return (
+                <div className="p-3 rounded-lg bg-[#0C0D10] border border-white/10 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-white">Male &amp; Female Autotune</span>
+                    <label className="flex items-center gap-1.5 text-[11px] text-[#CBD1DB] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={aut.enabled}
+                        onChange={(e) => updateAut({ enabled: e.target.checked })}
+                        className="accent-[#FF5C35]"
+                      />
+                      On
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: "auto", label: "Auto" },
+                        { id: "female", label: "Female" },
+                        { id: "male", label: "Male" },
+                      ] as Array<{ id: AutotuneGender; label: string }>
+                    ).map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => updateAut({ gender: g.id, enabled: true })}
+                        className={`py-1.5 rounded text-[11px] font-medium border transition-colors ${
+                          aut.gender === g.id
+                            ? "bg-[#FF5C35]/20 border-[#FF5C35] text-white"
+                            : "bg-white/4 border-white/10 text-[#9CA3AF] hover:text-white"
+                        }`}
+                      >
+                        {g.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-[#CBD1DB] block">Pitch-Lock Scale</label>
+                    <select
+                      value={aut.scale}
+                      onChange={(e) => updateAut({ scale: e.target.value as AutotuneScale, enabled: true })}
+                      className="w-full px-2.5 py-1.5 rounded-md bg-[#13151B] border border-white/12 text-xs text-white"
+                    >
+                      {AUTOTUNE_SCALE_OPTIONS.map((sc) => (
+                        <option key={sc.id} value={sc.id}>
+                          {sc.name} — {sc.desc}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <SliderField
+                    label="Pitch-Lock Strength"
+                    value={aut.retuneStrength}
+                    valueLabel={`${Math.round(aut.retuneStrength)}%`}
+                    min={0}
+                    max={100}
+                    step={2}
+                    onChange={(retuneStrength) => updateAut({ retuneStrength, enabled: true })}
+                  />
+
+                  <SliderField
+                    label="Formant Tone (Deep ↔ Bright)"
+                    value={aut.formantShift}
+                    valueLabel={aut.formantShift > 0 ? `+${aut.formantShift}` : `${aut.formantShift}`}
+                    min={-6}
+                    max={6}
+                    step={1}
+                    onChange={(formantShift) => updateAut({ formantShift, enabled: true })}
+                  />
+                </div>
+              );
+            })()}
           </div>
         ) : (
           <div className="space-y-4">
@@ -1430,6 +1840,168 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
         </button>
       </div>
 
+      {/* Server Saved Full Audio & Video Presets */}
+      <div className="p-3 rounded-lg bg-[#0C0D10] border border-[#15C2B8]/40 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+            <Server className="w-3.5 h-3.5 text-[#15C2B8]" />
+            Server Saved Audio &amp; Video Presets
+          </span>
+          {props.serverPresetBusy && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#15C2B8]" />}
+        </div>
+        <p className="text-[10px] text-[#8E95A2] leading-snug">
+          Saves your full edited audio (speed, voice, music) &amp; video (clips, cover, filter, captions, CTA) permanently on the server.
+        </p>
+        <div className="flex gap-1.5">
+          <input
+            type="text"
+            value={serverPresetName}
+            onChange={(e) => setServerPresetName(e.target.value)}
+            placeholder="Preset name (e.g. Bexora Ad Final)"
+            className="flex-1 min-w-0 px-2 py-1.5 rounded bg-[#13151B] border border-white/12 text-[11px] text-white placeholder:text-[#6E7685]"
+          />
+          <button
+            type="button"
+            disabled={props.serverPresetBusy}
+            onClick={() => {
+              const label = serverPresetName.trim() || `${state.projectName} Preset`;
+              void props.onSavePresetToServer(label);
+              setServerPresetName("");
+            }}
+            className="px-2.5 py-1.5 rounded bg-[#FF5C35] hover:bg-[#E84D28] disabled:opacity-50 text-[11px] font-semibold text-white whitespace-nowrap"
+          >
+            Save to Server
+          </button>
+        </div>
+
+        {props.serverPresets.length > 0 && (
+          <div className="space-y-1.5 pt-1 border-t border-white/8 max-h-[170px] overflow-y-auto studio-scroll">
+            {props.serverPresets.map((sp) => (
+              <div
+                key={sp.id}
+                className="p-2 rounded bg-white/4 hover:bg-white/8 border border-white/10 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold text-white truncate">{sp.name}</div>
+                  <div className="text-[9px] text-[#8E95A2] truncate">{sp.summary}</div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => props.onLoadServerPreset(sp)}
+                    className="px-2 py-1 rounded bg-[#15C2B8]/20 hover:bg-[#15C2B8]/35 border border-[#15C2B8]/40 text-[10px] font-semibold text-white"
+                  >
+                    Load
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void props.onDeleteServerPreset(sp.id)}
+                    aria-label="Delete server preset"
+                    className="p-1 text-[#6E7685] hover:text-red-400"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Ad Campaign Preset Studio (BexoraBD Logo & Covers + Full Campaign Presets) */}
+      <div className="p-3 rounded-lg bg-[#0C0D10] border border-[#F99D1C]/40 space-y-3">
+        <div className="flex items-center gap-2.5">
+          <img
+            src={BEXORABD_ASSETS.logo}
+            alt="BexoraBD Logo"
+            className="w-12 h-8 rounded bg-white object-contain px-1 shrink-0"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-semibold text-white">BexoraBD Ad Preset Studio</div>
+            <div className="text-[10px] text-[#8E95A2] truncate">Full Cover + Voice + FX + CTA Campaigns</div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => props.onApplyBexoraTheme("hero")}
+            className="py-1.5 px-2 rounded-md bg-[#F99D1C] hover:bg-[#e58d12] text-[11px] font-semibold text-[#0C0D10] transition-colors"
+          >
+            1-Click Hero Theme
+          </button>
+          <button
+            type="button"
+            onClick={() => props.onApplyBexoraTheme("emblem")}
+            className="py-1.5 px-2 rounded-md bg-white/8 hover:bg-white/14 border border-white/15 text-[11px] font-medium text-white transition-colors"
+          >
+            Emblem Cover
+          </button>
+        </div>
+
+        <div className="space-y-1.5 pt-1 border-t border-white/8">
+          <div className="text-[10px] uppercase tracking-wider text-[#F99D1C] font-semibold">
+            Ready Ad-Friendly Campaigns
+          </div>
+          {[...AD_CAMPAIGN_PRESETS, ...props.customAdPresets].map((preset) => (
+            <div
+              key={preset.id}
+              className="p-2 rounded-md bg-white/4 hover:bg-white/8 border border-white/10 transition-colors space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold text-white truncate">{preset.name}</div>
+                  <div className="text-[9px] text-[#8E95A2] truncate">{preset.tagline}</div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => props.onApplyAdPreset(preset)}
+                    className="px-2 py-1 rounded bg-[#FF5C35] hover:bg-[#E84D28] text-[10px] font-semibold text-white transition-colors"
+                  >
+                    Apply
+                  </button>
+                  {preset.id.startsWith("custom-ad-") && (
+                    <button
+                      type="button"
+                      onClick={() => props.onDeleteCustomAdPreset(preset.id)}
+                      aria-label="Delete preset"
+                      className="p-1 text-[#6E7685] hover:text-red-400"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="pt-1 border-t border-white/8 space-y-1.5">
+          <div className="text-[10px] text-[#8E95A2]">Save Current Look + Voice + CTA as Ad Preset</div>
+          <div className="flex gap-1.5">
+            <input
+              type="text"
+              value={customAdPresetName}
+              onChange={(e) => setCustomAdPresetName(e.target.value)}
+              placeholder="e.g. Eid Flash Sale Ad"
+              className="flex-1 min-w-0 px-2 py-1 rounded bg-[#13151B] border border-white/12 text-[11px] text-white placeholder:text-[#6E7685]"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!customAdPresetName.trim()) return;
+                props.onSaveCustomAdPreset(customAdPresetName.trim());
+                setCustomAdPresetName("");
+              }}
+              className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/18 text-[11px] font-medium text-white whitespace-nowrap"
+            >
+              Save
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* Saved Kits Switcher */}
       {props.savedBrandKits.length > 0 && (
         <div className="space-y-1.5">
@@ -1540,6 +2112,23 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
         />
 
         <div className="grid grid-cols-2 gap-1.5">
+          {(["badge", "clean"] as const).map((style) => (
+            <button
+              key={style}
+              type="button"
+              onClick={() => props.onUpdateBrandKit({ logoStyle: style })}
+              className={`py-1.5 rounded text-[10px] font-medium border transition-colors ${
+                (state.brandKit.logoStyle ?? "badge") === style
+                  ? "bg-[#FF5C35]/20 border-[#FF5C35] text-white"
+                  : "bg-white/3 border-white/10 text-[#9CA3AF]"
+              }`}
+            >
+              {style === "badge" ? "Studio Pill Frame" : "Transparent Cutout"}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
           {(["top-left", "top-right", "bottom-left", "bottom-right"] as LogoPosition[]).map((pos) => (
             <button
               key={pos}
@@ -1629,6 +2218,36 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
           max={3.5}
           step={0.1}
           onChange={(coverDuration) => props.onUpdateBrandKit({ coverDuration })}
+        />
+      </div>
+
+      {/* Outro Ad CTA Banner */}
+      <div className="pt-3 border-t border-white/8 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold text-white">Ad Offer CTA Outro Banner</span>
+          <label className="flex items-center gap-1.5 text-[11px] text-[#CBD1DB] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={state.brandKit.ctaEnabled !== false}
+              onChange={(e) => props.onUpdateBrandKit({ ctaEnabled: e.target.checked })}
+              className="accent-[#FF5C35]"
+            />
+            Show
+          </label>
+        </div>
+        <input
+          type="text"
+          value={state.brandKit.ctaText ?? ""}
+          onChange={(e) => props.onUpdateBrandKit({ ctaText: e.target.value })}
+          placeholder="CTA Button Text (e.g. আজই অর্ডার করুন →)"
+          className="w-full px-2.5 py-1.5 rounded-md bg-[#0C0D10] border border-white/12 text-xs text-white"
+        />
+        <input
+          type="text"
+          value={state.brandKit.ctaBadge ?? ""}
+          onChange={(e) => props.onUpdateBrandKit({ ctaBadge: e.target.value })}
+          placeholder="Delivery / Offer Badge"
+          className="w-full px-2.5 py-1.5 rounded-md bg-[#0C0D10] border border-white/12 text-xs text-white"
         />
       </div>
     </div>

@@ -15,7 +15,61 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json({ limit: "15mb" }));
+app.use(express.json({ limit: "30mb" }));
+
+const DATA_DIR = path.resolve(process.env.CUTFRAME_DATA_DIR || path.join(process.cwd(), "data"));
+const PRESETS_FILE = path.join(DATA_DIR, "server_presets.json");
+const PRESET_MEDIA_DIR = path.join(DATA_DIR, "preset_media");
+
+const ALLOWED_MEDIA_MIME_EXT: Record<string, string> = {
+  "audio/mpeg": ".mp3",
+  "audio/mp3": ".mp3",
+  "audio/wav": ".wav",
+  "audio/x-wav": ".wav",
+  "audio/webm": ".webm",
+  "audio/mp4": ".m4a",
+  "audio/ogg": ".ogg",
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "video/mp4": ".mp4",
+  "video/webm": ".webm",
+};
+
+const EXT_TO_MIME: Record<string, string> = {
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".webm": "audio/webm",
+  ".m4a": "audio/mp4",
+  ".ogg": "audio/ogg",
+  ".jpg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".mp4": "video/mp4",
+};
+
+async function ensurePresetStorage(): Promise<void> {
+  await fs.promises.mkdir(DATA_DIR, { recursive: true });
+  await fs.promises.mkdir(PRESET_MEDIA_DIR, { recursive: true });
+}
+
+async function readServerPresets(): Promise<Array<Record<string, unknown>>> {
+  try {
+    await ensurePresetStorage();
+    const raw = await fs.promises.readFile(PRESETS_FILE, "utf8");
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeServerPresets(presets: Array<Record<string, unknown>>): Promise<void> {
+  await ensurePresetStorage();
+  const tmp = `${PRESETS_FILE}.${Date.now()}.tmp`;
+  await fs.promises.writeFile(tmp, JSON.stringify(presets, null, 2), "utf8");
+  await fs.promises.rename(tmp, PRESETS_FILE);
+}
 
 const hasGeminiKey = () =>
   Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== "YOUR_GEMINI_API_KEY");
@@ -199,6 +253,124 @@ app.get("/api/health", async (_req, res) => {
     hasFfmpeg: Boolean(ffmpegBin),
     mode: edgeTtsBin ? "self_hosted_free_neural" : hasGeminiKey() ? "gemini" : "browser_preview",
   });
+});
+
+// Server-side Audio & Video Preset persistence
+app.get("/api/presets", async (_req, res) => {
+  try {
+    const presets = await readServerPresets();
+    res.json({ presets });
+  } catch (error) {
+    const details = extractErrorDetails(error);
+    res.status(details.status).json({ error: details.message });
+  }
+});
+
+app.post("/api/presets", async (req, res) => {
+  try {
+    const preset = req.body?.preset;
+    if (!preset || typeof preset !== "object") {
+      res.status(400).json({ error: "Preset payload is required." });
+      return;
+    }
+    const id = String(preset.id || "").trim();
+    const name = String(preset.name || "").trim();
+    if (!/^[a-zA-Z0-9_-]{3,80}$/.test(id)) {
+      res.status(400).json({ error: "Invalid preset ID format." });
+      return;
+    }
+    if (!name || name.length > 100) {
+      res.status(400).json({ error: "Preset name must be between 1 and 100 characters." });
+      return;
+    }
+
+    const savedItem: Record<string, unknown> = {
+      ...preset,
+      id,
+      name,
+      savedAt: typeof preset.savedAt === "string" ? preset.savedAt : new Date().toISOString(),
+    };
+
+    const existing = await readServerPresets();
+    const next = [savedItem, ...existing.filter((p) => String(p.id) !== id)].slice(0, 80);
+    await writeServerPresets(next);
+    res.json({ ok: true, preset: savedItem, presets: next });
+  } catch (error) {
+    const details = extractErrorDetails(error);
+    res.status(details.status).json({ error: details.message });
+  }
+});
+
+app.delete("/api/presets/:id", async (req, res) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    if (!/^[a-zA-Z0-9_-]{3,80}$/.test(id)) {
+      res.status(400).json({ error: "Invalid preset ID." });
+      return;
+    }
+    const existing = await readServerPresets();
+    const next = existing.filter((p) => String(p.id) !== id);
+    await writeServerPresets(next);
+    res.json({ ok: true, presets: next });
+  } catch (error) {
+    const details = extractErrorDetails(error);
+    res.status(details.status).json({ error: details.message });
+  }
+});
+
+app.post("/api/presets/media", async (req, res) => {
+  try {
+    const mimeType = String(req.body?.mimeType || "").split(";")[0].trim().toLowerCase();
+    const dataBase64 = String(req.body?.dataBase64 || "");
+    const ext = ALLOWED_MEDIA_MIME_EXT[mimeType];
+    if (!ext) {
+      res.status(400).json({ error: "Unsupported media type for server preset storage." });
+      return;
+    }
+    if (!dataBase64 || dataBase64.length > 28_000_000) {
+      res.status(400).json({ error: "Media file too large or empty (max ~20MB)." });
+      return;
+    }
+
+    await ensurePresetStorage();
+    const filename = `media-${Date.now()}-${Math.random().toString(36).slice(2, 10)}${ext}`;
+    const targetPath = path.resolve(PRESET_MEDIA_DIR, filename);
+    if (!targetPath.startsWith(PRESET_MEDIA_DIR + path.sep)) {
+      res.status(400).json({ error: "Invalid destination path." });
+      return;
+    }
+
+    const buf = Buffer.from(dataBase64, "base64");
+    await fs.promises.writeFile(targetPath, buf);
+    res.json({ ok: true, url: `/api/presets/media/${filename}` });
+  } catch (error) {
+    const details = extractErrorDetails(error);
+    res.status(details.status).json({ error: details.message });
+  }
+});
+
+app.get("/api/presets/media/:filename", async (req, res) => {
+  try {
+    const filename = path.basename(String(req.params.filename || ""));
+    if (!/^[a-zA-Z0-9._-]{4,100}$/.test(filename)) {
+      res.status(400).json({ error: "Invalid filename." });
+      return;
+    }
+    const resolved = path.resolve(PRESET_MEDIA_DIR, filename);
+    if (!resolved.startsWith(PRESET_MEDIA_DIR + path.sep) || !fs.existsSync(resolved)) {
+      res.status(404).json({ error: "Media asset not found." });
+      return;
+    }
+    const ext = path.extname(filename).toLowerCase();
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (EXT_TO_MIME[ext]) {
+      res.setHeader("Content-Type", EXT_TO_MIME[ext]);
+    }
+    res.sendFile(resolved);
+  } catch (error) {
+    const details = extractErrorDetails(error);
+    res.status(details.status).json({ error: details.message });
+  }
 });
 
 app.post("/api/ai/plan-edit", async (req, res) => {

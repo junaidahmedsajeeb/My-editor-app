@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { Plus, Trash2, ArrowLeftRight, ZoomIn, ZoomOut, Music, Mic, Type } from "lucide-react";
+import { Plus, Trash2, ArrowLeftRight, ZoomIn, ZoomOut, Music, Mic, Type, Wand2, Loader2 } from "lucide-react";
 import type { ClipItem, EditorState, TransitionType } from "../types";
 import { TRANSITIONS } from "../data/presets";
 import { getTotalDuration } from "../engine/renderCanvas";
@@ -12,6 +12,8 @@ interface TimelineProps {
   onSelectClip: (id: string) => void;
   onSeek: (time: number) => void;
   onAddClipClick: () => void;
+  onSmartAutoCut: () => void;
+  autocutBusy?: boolean;
   onDeleteClip: (id: string) => void;
   onUpdateTransition: (clipId: string, type: TransitionType) => void;
   onOpenPanel: (panel: "audio" | "captions" | "brand" | "transitions") => void;
@@ -24,6 +26,8 @@ export function Timeline({
   onSelectClip,
   onSeek,
   onAddClipClick,
+  onSmartAutoCut,
+  autocutBusy,
   onDeleteClip,
   onUpdateTransition,
   onOpenPanel,
@@ -92,6 +96,16 @@ export function Timeline({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={autocutBusy}
+            onClick={onSmartAutoCut}
+            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-white bg-[#FF5C35]/20 hover:bg-[#FF5C35]/35 border border-[#FF5C35]/50 rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+            title="Convert normal video into smart Hook-Benefit-CTA ad cuts"
+          >
+            {autocutBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5 text-[#FF8A6B]" />}
+            Smart Ad Auto-Cut
+          </button>
           <button
             type="button"
             onClick={onAddClipClick}

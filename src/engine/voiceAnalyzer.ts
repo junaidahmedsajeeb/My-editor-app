@@ -234,3 +234,148 @@ export async function analyzeVoiceSample(
     envelope,
   };
 }
+
+/**
+ * Extracts active speech/sound phrase boundaries from any audio or video URL.
+ * Used by Smart Auto-Cut to prevent cutting mid-word and to detect dead intro silences.
+ */
+export async function analyzeAudioPhrases(
+  mediaUrl: string
+): Promise<{ duration: number; segments: Array<{ start: number; end: number }>; peakTimes: number[] }> {
+  try {
+    const buffer = await decodeAudioUrl(mediaUrl);
+    const envelope = extractEnvelopeFromBuffer(buffer, VOICE_ENVELOPE_FPS);
+    const segments: Array<{ start: number; end: number }> = [];
+    const peakTimes: number[] = [];
+
+    let segStart: number | null = null;
+    let silenceCount = 0;
+
+    for (let i = 0; i < envelope.length; i++) {
+      const t = i / VOICE_ENVELOPE_FPS;
+      const val = envelope[i];
+      if (val > 0.72 && (i === 0 || val >= envelope[i - 1])) {
+        if (peakTimes.length === 0 || t - peakTimes[peakTimes.length - 1] > 0.45) {
+          peakTimes.push(Number(t.toFixed(2)));
+        }
+      }
+      if (val > 0.13) {
+        if (segStart === null) segStart = t;
+        silenceCount = 0;
+      } else if (segStart !== null) {
+        silenceCount++;
+        if (silenceCount >= 5) {
+          segments.push({ start: Number(segStart.toFixed(2)), end: Number(Math.max(segStart + 0.35, t - 0.12).toFixed(2)) });
+          segStart = null;
+          silenceCount = 0;
+        }
+      }
+    }
+    if (segStart !== null) {
+      segments.push({ start: Number(segStart.toFixed(2)), end: Number(buffer.duration.toFixed(2)) });
+    }
+    return { duration: buffer.duration, segments, peakTimes };
+  } catch {
+    return { duration: 0, segments: [], peakTimes: [] };
+  }
+}
+
+/**
+ * Tightens dead silences (> 0.28s) and normalizes commercial loudness on a voice-over track.
+ */
+export async function trimVoiceAudioSilences(
+  audioUrl: string,
+  encodeWav: (buf: AudioBuffer) => Blob
+): Promise<{ url: string; envelope: number[]; savedSec: number }> {
+  const buffer = await decodeAudioUrl(audioUrl);
+  const sampleRate = buffer.sampleRate;
+  const numChannels = buffer.numberOfChannels;
+  const ch0 = buffer.getChannelData(0);
+
+  const frameSamples = Math.floor(sampleRate * 0.02); // 20ms chunks
+  const keepPaddingChunks = 5; // keep ~100ms smooth breath pad around speech
+  const activeMask = new Uint8Array(Math.ceil(buffer.length / frameSamples));
+
+  for (let idx = 0; idx < activeMask.length; idx++) {
+    const start = idx * frameSamples;
+    const end = Math.min(buffer.length, start + frameSamples);
+    let rms = 0;
+    for (let i = start; i < end; i++) rms += ch0[i] * ch0[i];
+    rms = Math.sqrt(rms / Math.max(1, end - start));
+    if (rms > 0.014) activeMask[idx] = 1;
+  }
+
+  // Dilate active windows so breath tails aren't clipped harshly
+  const keepMask = new Uint8Array(activeMask.length);
+  for (let i = 0; i < activeMask.length; i++) {
+    if (activeMask[i]) {
+      for (let d = -keepPaddingChunks; d <= keepPaddingChunks; d++) {
+        const k = i + d;
+        if (k >= 0 && k < keepMask.length) keepMask[k] = 1;
+      }
+    }
+  }
+
+  // Keep max 2 consecutive silent frames (~40-100ms tight gap)
+  let totalKeepSamples = 0;
+  let silentRun = 0;
+  const finalChunkKeep = new Uint8Array(keepMask.length);
+  for (let i = 0; i < keepMask.length; i++) {
+    if (keepMask[i]) {
+      finalChunkKeep[i] = 1;
+      silentRun = 0;
+    } else {
+      silentRun++;
+      if (silentRun <= 2) finalChunkKeep[i] = 1;
+    }
+    if (finalChunkKeep[i]) {
+      totalKeepSamples += Math.min(frameSamples, buffer.length - i * frameSamples);
+    }
+  }
+
+  if (totalKeepSamples < sampleRate * 0.5 || totalKeepSamples >= buffer.length * 0.96) {
+    return { url: audioUrl, envelope: extractEnvelopeFromBuffer(buffer), savedSec: 0 };
+  }
+
+  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const ctx = new Ctx();
+  try {
+    const out = ctx.createBuffer(numChannels, totalKeepSamples, sampleRate);
+
+    // Find peak for commercial loudness normalize (0.88)
+    let peak = 0.05;
+    for (let ch = 0; ch < numChannels; ch++) {
+      const src = buffer.getChannelData(ch);
+      for (let i = 0; i < src.length; i++) {
+        const a = Math.abs(src[i]);
+        if (a > peak) peak = a;
+      }
+    }
+    const normGain = Math.min(2.4, 0.88 / peak);
+
+    for (let ch = 0; ch < numChannels; ch++) {
+      const src = buffer.getChannelData(ch);
+      const dst = out.getChannelData(ch);
+      let writePos = 0;
+      for (let cIdx = 0; cIdx < finalChunkKeep.length; cIdx++) {
+        if (!finalChunkKeep[cIdx]) continue;
+        const sStart = cIdx * frameSamples;
+        const sEnd = Math.min(buffer.length, sStart + frameSamples);
+        for (let s = sStart; s < sEnd && writePos < totalKeepSamples; s++) {
+          dst[writePos++] = Math.max(-1, Math.min(1, src[s] * normGain));
+        }
+      }
+    }
+
+    const blob = encodeWav(out);
+    const nextUrl = URL.createObjectURL(blob);
+    const savedSec = Number(Math.max(0, buffer.duration - out.duration).toFixed(2));
+    return {
+      url: nextUrl,
+      envelope: extractEnvelopeFromBuffer(out),
+      savedSec,
+    };
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+}

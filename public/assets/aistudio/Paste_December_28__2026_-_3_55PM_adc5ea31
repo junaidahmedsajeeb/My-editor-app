@@ -1,0 +1,303 @@
+root@stc:~#
+root@stc:~#
+root@stc:~#
+root@stc:~#
+root@stc:~#
+root@stc:~#
+root@stc:~# REPO_URL="https://github.com/junaidahmedsajeeb/My-editor-app.git" bash <(curl -fsSL https://raw.githubusercontent.com/junaidahmedsajeeb/My-editor-app/main/install-ubuntu.sh)
+==> [1/6] Checking 4 GB swap for 2 GB RAM stability...
+              total        used        free      shared  buff/cache   available
+Mem:          1.9Gi       350Mi       194Mi       1.0Mi       1.3Gi       1.3Gi
+Swap:         6.0Gi       4.0Mi       6.0Gi
+==> [2/6] Installing Node.js 20 LTS, Python edge-tts (FREE Bangla/English neural voices), FFmpeg, Nginx & PM2...
+Hit:1 https://deb.nodesource.com/node_20.x nodistro InRelease
+Hit:2 http://security.ubuntu.com/ubuntu focal-security InRelease
+Hit:3 http://bd.archive.ubuntu.com/ubuntu focal InRelease
+Hit:4 http://bd.archive.ubuntu.com/ubuntu focal-updates InRelease
+Hit:5 http://bd.archive.ubuntu.com/ubuntu focal-backports InRelease
+Reading package lists... Done
+Building dependency tree
+Reading state information... Done
+All packages are up to date.
+Reading package lists... Done
+Building dependency tree
+Reading state information... Done
+Package 'npm' is not installed, so not removed
+Package 'libnode-dev' is not installed, so not removed
+Package 'libnode64' is not installed, so not removed
+Package 'nodejs-doc' is not installed, so not removed
+The following packages were automatically installed and are no longer required:
+  gyp javascript-common libauthen-sasl-perl libc-ares2
+  libdata-dump-perl libencode-locale-perl
+  libfile-basedir-perl libfile-desktopentry-perl
+  libfile-listing-perl libfile-mimeinfo-perl
+  libfont-afm-perl libfontenc1 libhtml-form-perl
+  libhtml-format-perl libhtml-parser-perl
+  libhtml-tagset-perl libhtml-tree-perl
+  libhttp-cookies-perl libhttp-daemon-perl
+  libhttp-date-perl libhttp-message-perl
+  libhttp-negotiate-perl libice6 libio-html-perl
+  libio-socket-ssl-perl libio-stringy-perl
+  libipc-system-simple-perl libjs-inherits
+  libjs-is-typedarray libjs-psl
+  libjs-typedarray-to-buffer liblwp-mediatypes-perl
+  liblwp-protocol-https-perl libmailtools-perl
+  libnet-dbus-perl libnet-http-perl libnet-smtp-ssl-perl
+  libnet-ssleay-perl libpython2-stdlib
+  libpython2.7-minimal libpython2.7-stdlib libsm6
+  libssl-dev libtie-ixhash-perl libtimedate-perl
+  libtry-tiny-perl liburi-perl libuv1-dev libwww-perl
+  libwww-robotrules-perl libx11-protocol-perl libxaw7
+  libxcomposite1 libxft2 libxkbfile1 libxml-parser-perl
+  libxml-twig-perl libxml-xpathengine-perl libxmu6
+  libxt6 libxtst6 libxxf86dga1 perl-openssl-defaults
+  python-pkg-resources python2 python2-minimal python2.7
+  python2.7-minimal x11-utils x11-xserver-utils
+  xdg-utils
+Use 'sudo apt autoremove' to remove them.
+The following packages will be REMOVED:
+  nodejs
+0 upgraded, 0 newly installed, 1 to remove and 0 not upgraded.
+After this operation, 196 MB disk space will be freed.
+(Reading database ... 87768 files and directories currently installed.)
+Removing nodejs (20.20.2-1nodesource1) ...
+dpkg: warning: while removing nodejs, directory '/usr/lib/node_modules' not empty so not removed
+Processing triggers for man-db (2.9.1-1) ...
+Reading package lists... Done
+Building dependency tree
+Reading state information... Done
+fonts-beng is already the newest version (2:1.2).
+python3 is already the newest version (3.8.2-0ubuntu2).
+build-essential is already the newest version (12.8ubuntu1.1).
+curl is already the newest version (7.68.0-1ubuntu2.25).
+fonts-noto-core is already the newest version (20200323-1build1~ubuntu20.04.1).
+git is already the newest version (1:2.25.1-1ubuntu3.14).
+nginx is already the newest version (1.18.0-0ubuntu1.7).
+ufw is already the newest version (0.36-6ubuntu1.1).
+ffmpeg is already the newest version (7:4.2.7-0ubuntu0.1).
+python3-pip is already the newest version (20.0.2-5ubuntu1.11).
+The following packages were automatically installed and are no longer required:
+  gyp javascript-common libauthen-sasl-perl libc-ares2
+  libdata-dump-perl libencode-locale-perl
+  libfile-basedir-perl libfile-desktopentry-perl
+  libfile-listing-perl libfile-mimeinfo-perl
+  libfont-afm-perl libfontenc1 libhtml-form-perl
+  libhtml-format-perl libhtml-parser-perl
+  libhtml-tagset-perl libhtml-tree-perl
+  libhttp-cookies-perl libhttp-daemon-perl
+  libhttp-date-perl libhttp-message-perl
+  libhttp-negotiate-perl libice6 libio-html-perl
+  libio-socket-ssl-perl libio-stringy-perl
+  libipc-system-simple-perl libjs-inherits
+  libjs-is-typedarray libjs-psl
+  libjs-typedarray-to-buffer liblwp-mediatypes-perl
+  liblwp-protocol-https-perl libmailtools-perl
+  libnet-dbus-perl libnet-http-perl libnet-smtp-ssl-perl
+  libnet-ssleay-perl libpython2-stdlib
+  libpython2.7-minimal libpython2.7-stdlib libsm6
+  libssl-dev libtie-ixhash-perl libtimedate-perl
+  libtry-tiny-perl liburi-perl libuv1-dev libwww-perl
+  libwww-robotrules-perl libx11-protocol-perl libxaw7
+  libxcomposite1 libxft2 libxkbfile1 libxml-parser-perl
+  libxml-twig-perl libxml-xpathengine-perl libxmu6
+  libxt6 libxtst6 libxxf86dga1 perl-openssl-defaults
+  python-pkg-resources python2 python2-minimal python2.7
+  python2.7-minimal x11-utils x11-xserver-utils
+  xdg-utils
+Use 'sudo apt autoremove' to remove them.
+0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+2026-12-28 09:52:01 - Installing pre-requisites
+Hit:1 https://deb.nodesource.com/node_20.x nodistro InRelease
+Hit:2 http://bd.archive.ubuntu.com/ubuntu focal InRelease
+Hit:3 http://security.ubuntu.com/ubuntu focal-security InRelease
+Hit:4 http://bd.archive.ubuntu.com/ubuntu focal-updates InRelease
+Hit:5 http://bd.archive.ubuntu.com/ubuntu focal-backports InRelease
+Reading package lists... Done
+Building dependency tree
+Reading state information... Done
+All packages are up to date.
+Reading package lists... Done
+Building dependency tree
+Reading state information... Done
+ca-certificates is already the newest version (20240203~20.04.1).
+curl is already the newest version (7.68.0-1ubuntu2.25).
+gnupg is already the newest version (2.2.19-3ubuntu2.5).
+apt-transport-https is already the newest version (2.0.11).
+The following packages were automatically installed and are no longer required:
+  gyp javascript-common libauthen-sasl-perl libc-ares2
+  libdata-dump-perl libencode-locale-perl
+  libfile-basedir-perl libfile-desktopentry-perl
+  libfile-listing-perl libfile-mimeinfo-perl
+  libfont-afm-perl libfontenc1 libhtml-form-perl
+  libhtml-format-perl libhtml-parser-perl
+  libhtml-tagset-perl libhtml-tree-perl
+  libhttp-cookies-perl libhttp-daemon-perl
+  libhttp-date-perl libhttp-message-perl
+  libhttp-negotiate-perl libice6 libio-html-perl
+  libio-socket-ssl-perl libio-stringy-perl
+  libipc-system-simple-perl libjs-inherits
+  libjs-is-typedarray libjs-psl
+  libjs-typedarray-to-buffer liblwp-mediatypes-perl
+  liblwp-protocol-https-perl libmailtools-perl
+  libnet-dbus-perl libnet-http-perl libnet-smtp-ssl-perl
+  libnet-ssleay-perl libpython2-stdlib
+  libpython2.7-minimal libpython2.7-stdlib libsm6
+  libssl-dev libtie-ixhash-perl libtimedate-perl
+  libtry-tiny-perl liburi-perl libuv1-dev libwww-perl
+  libwww-robotrules-perl libx11-protocol-perl libxaw7
+  libxcomposite1 libxft2 libxkbfile1 libxml-parser-perl
+  libxml-twig-perl libxml-xpathengine-perl libxmu6
+  libxt6 libxtst6 libxxf86dga1 perl-openssl-defaults
+  python-pkg-resources python2 python2-minimal python2.7
+  python2.7-minimal x11-utils x11-xserver-utils
+  xdg-utils
+Use 'sudo apt autoremove' to remove them.
+0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+Hit:1 https://deb.nodesource.com/node_20.x nodistro InRelease
+Hit:2 http://bd.archive.ubuntu.com/ubuntu focal InRelease
+Hit:3 http://security.ubuntu.com/ubuntu focal-security InRelease
+Hit:4 http://bd.archive.ubuntu.com/ubuntu focal-updates InRelease
+Hit:5 http://bd.archive.ubuntu.com/ubuntu focal-backports InRelease
+Reading package lists... Done
+Building dependency tree
+Reading state information... Done
+All packages are up to date.
+2026-12-28 09:52:04 - Repository configured successfully.
+2026-12-28 09:52:04 - To install Node.js, run: apt install nodejs -y
+2026-12-28 09:52:04 - You can use N|solid Runtime as a node.js alternative
+2026-12-28 09:52:04 - To install N|solid Runtime, run: apt install nsolid -y
+
+Reading package lists... Done
+Building dependency tree
+Reading state information... Done
+The following packages were automatically installed and are no longer required:
+  gyp javascript-common libauthen-sasl-perl libc-ares2
+  libdata-dump-perl libencode-locale-perl
+  libfile-basedir-perl libfile-desktopentry-perl
+  libfile-listing-perl libfile-mimeinfo-perl
+  libfont-afm-perl libfontenc1 libhtml-form-perl
+  libhtml-format-perl libhtml-parser-perl
+  libhtml-tagset-perl libhtml-tree-perl
+  libhttp-cookies-perl libhttp-daemon-perl
+  libhttp-date-perl libhttp-message-perl
+  libhttp-negotiate-perl libice6 libio-html-perl
+  libio-socket-ssl-perl libio-stringy-perl
+  libipc-system-simple-perl libjs-inherits
+  libjs-is-typedarray libjs-psl
+  libjs-typedarray-to-buffer liblwp-mediatypes-perl
+  liblwp-protocol-https-perl libmailtools-perl
+  libnet-dbus-perl libnet-http-perl libnet-smtp-ssl-perl
+  libnet-ssleay-perl libpython2-stdlib
+  libpython2.7-minimal libpython2.7-stdlib libsm6
+  libssl-dev libtie-ixhash-perl libtimedate-perl
+  libtry-tiny-perl liburi-perl libuv1-dev libwww-perl
+  libwww-robotrules-perl libx11-protocol-perl libxaw7
+  libxcomposite1 libxft2 libxkbfile1 libxml-parser-perl
+  libxml-twig-perl libxml-xpathengine-perl libxmu6
+  libxt6 libxtst6 libxxf86dga1 perl-openssl-defaults
+  python-pkg-resources python2 python2-minimal python2.7
+  python2.7-minimal x11-utils x11-xserver-utils
+  xdg-utils
+Use 'sudo apt autoremove' to remove them.
+The following NEW packages will be installed:
+  nodejs
+0 upgraded, 1 newly installed, 0 to remove and 0 not upgraded.
+Need to get 32.2 MB of archives.
+After this operation, 196 MB of additional disk space will be used.
+Get:1 https://deb.nodesource.com/node_20.x nodistro/main amd64 nodejs amd64 20.20.2-1nodesource1 [32.2 MB]
+Fetched 32.2 MB in 1s (49.9 MB/s)
+Selecting previously unselected package nodejs.
+(Reading database ... 82405 files and directories currently installed.)
+Preparing to unpack .../nodejs_20.20.2-1nodesource1_amd64.deb ...
+Unpacking nodejs (20.20.2-1nodesource1) ...
+Setting up nodejs (20.20.2-1nodesource1) ...
+Processing triggers for man-db (2.9.1-1) ...
+
+changed 38 packages in 3s
+
+5 packages are looking for funding
+  run `npm fund` for details
+Collecting edge-tts
+  Downloading edge_tts-7.3.1-py3-none-any.whl (38 kB)
+Collecting certifi>=2023.11.17
+  Downloading certifi-2026.11.20-py3-none-any.whl (127 kB)
+     |██▋                             | 10 kB 69.9 MB/s et     |█████▏                          | 20 kB 27.4 MB/s et     |███████▊                        | 30 kB 38.6 MB/s et     |██████████▎                     | 40 kB 23.4 MB/s et     |████████████▉                   | 51 kB 6.5 MB/s eta     |███████████████▍                | 61 kB 7.8 MB/s eta     |██████████████████              | 71 kB 8.9 MB/s eta     |████████████████████▌           | 81 kB 10.1 MB/s et     |███████████████████████         | 92 kB 10.8 MB/s et     |█████████████████████████▋      | 102 kB 11.9 MB/s e     |████████████████████████████▏   | 112 kB 11.9 MB/s e     |██████████████████████████████▊ | 122 kB 11.9 MB/s e     |████████████████████████████████| 127 kB 11.9 MB/s
+Collecting aiohttp<4.0.0,>=3.8.0
+  Downloading aiohttp-3.10.11-cp38-cp38-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (1.3 MB)
+     |▎                               | 10 kB 5.3 MB/s eta     |▌                               | 20 kB 9.3 MB/s eta     |▉                               | 30 kB 13.6 MB/s et     |█                               | 40 kB 16.3 MB/s et     |█▎                              | 51 kB 17.5 MB/s et     |█▋                              | 61 kB 20.8 MB/s et     |█▉                              | 71 kB 22.9 MB/s et     |██                              | 81 kB 25.9 MB/s et     |██▍                             | 92 kB 25.9 MB/s et     |██▋                             | 102 kB 26.5 MB/s e     |██▉                             | 112 kB 26.5 MB/s e     |███▏                            | 122 kB 26.5 MB/s e     |███▍                            | 133 kB 26.5 MB/s e     |███▊                            | 143 kB 26.5 MB/s e     |████                            | 153 kB 26.5 MB/s e     |████▏                           | 163 kB 26.5 MB/s e     |████▌                           | 174 kB 26.5 MB/s e     |████▊                           | 184 kB 26.5 MB/s e     |█████                           | 194 kB 26.5 MB/s e     |█████▎                          | 204 kB 26.5 MB/s e     |█████▌                          | 215 kB 26.5 MB/s e     |█████▊                          | 225 kB 26.5 MB/s e     |██████                          | 235 kB 26.5 MB/s e     |██████▎                         | 245 kB 26.5 MB/s e     |██████▌                         | 256 kB 26.5 MB/s e     |██████▉                         | 266 kB 26.5 MB/s e     |███████                         | 276 kB 26.5 MB/s e     |███████▍                        | 286 kB 26.5 MB/s e     |███████▋                        | 296 kB 26.5 MB/s e     |███████▉                        | 307 kB 26.5 MB/s e     |████████▏                       | 317 kB 26.5 MB/s e     |████████▍                       | 327 kB 26.5 MB/s e     |████████▋                       | 337 kB 26.5 MB/s e     |█████████                       | 348 kB 26.5 MB/s e     |█████████▏                      | 358 kB 26.5 MB/s e     |█████████▍                      | 368 kB 26.5 MB/s e     |█████████▊                      | 378 kB 26.5 MB/s e     |██████████                      | 389 kB 26.5 MB/s e     |██████████▏                     | 399 kB 26.5 MB/s e     |██████████▌                     | 409 kB 26.5 MB/s e     |██████████▊                     | 419 kB 26.5 MB/s e     |███████████                     | 430 kB 26.5 MB/s e     |███████████▎                    | 440 kB 26.5 MB/s e     |███████████▌                    | 450 kB 26.5 MB/s e     |███████████▉                    | 460 kB 26.5 MB/s e     |████████████                    | 471 kB 26.5 MB/s e     |████████████▎                   | 481 kB 26.5 MB/s e     |████████████▋                   | 491 kB 26.5 MB/s e     |████████████▉                   | 501 kB 26.5 MB/s e     |█████████████                   | 512 kB 26.5 MB/s e     |█████████████▍                  | 522 kB 26.5 MB/s e     |█████████████▋                  | 532 kB 26.5 MB/s e     |██████████████                  | 542 kB 26.5 MB/s e     |██████████████▏                 | 552 kB 26.5 MB/s e     |██████████████▍                 | 563 kB 26.5 MB/s e     |██████████████▊                 | 573 kB 26.5 MB/s e     |███████████████                 | 583 kB 26.5 MB/s e     |███████████████▏                | 593 kB 26.5 MB/s e     |███████████████▌                | 604 kB 26.5 MB/s e     |███████████████▊                | 614 kB 26.5 MB/s e     |████████████████                | 624 kB 26.5 MB/s e     |████████████████▎               | 634 kB 26.5 MB/s e     |████████████████▌               | 645 kB 26.5 MB/s e     |████████████████▊               | 655 kB 26.5 MB/s e     |█████████████████               | 665 kB 26.5 MB/s e     |█████████████████▎              | 675 kB 26.5 MB/s e     |█████████████████▋              | 686 kB 26.5 MB/s e     |█████████████████▉              | 696 kB 26.5 MB/s e     |██████████████████              | 706 kB 26.5 MB/s e     |██████████████████▍             | 716 kB 26.5 MB/s e     |██████████████████▋             | 727 kB 26.5 MB/s e     |██████████████████▉             | 737 kB 26.5 MB/s e     |███████████████████▏            | 747 kB 26.5 MB/s e     |███████████████████▍            | 757 kB 26.5 MB/s e     |███████████████████▋            | 768 kB 26.5 MB/s e     |████████████████████            | 778 kB 26.5 MB/s e     |████████████████████▏           | 788 kB 26.5 MB/s e     |████████████████████▍           | 798 kB 26.5 MB/s e     |████████████████████▊           | 808 kB 26.5 MB/s e     |█████████████████████           | 819 kB 26.5 MB/s e     |█████████████████████▎          | 829 kB 26.5 MB/s e     |█████████████████████▌          | 839 kB 26.5 MB/s e     |█████████████████████▊          | 849 kB 26.5 MB/s e     |██████████████████████          | 860 kB 26.5 MB/s e     |██████████████████████▎         | 870 kB 26.5 MB/s e     |██████████████████████▌         | 880 kB 26.5 MB/s e     |██████████████████████▉         | 890 kB 26.5 MB/s e     |███████████████████████         | 901 kB 26.5 MB/s e     |███████████████████████▎        | 911 kB 26.5 MB/s e     |███████████████████████▋        | 921 kB 26.5 MB/s e     |███████████████████████▉        | 931 kB 26.5 MB/s e     |████████████████████████▏       | 942 kB 26.5 MB/s e     |████████████████████████▍       | 952 kB 26.5 MB/s e     |████████████████████████▋       | 962 kB 26.5 MB/s e     |█████████████████████████       | 972 kB 26.5 MB/s e     |█████████████████████████▏      | 983 kB 26.5 MB/s e     |█████████████████████████▍      | 993 kB 26.5 MB/s e     |█████████████████████████▊      | 1.0 MB 26.5 MB/s e     |██████████████████████████      | 1.0 MB 26.5 MB/s e     |██████████████████████████▏     | 1.0 MB 26.5 MB/s e     |██████████████████████████▌     | 1.0 MB 26.5 MB/s e     |██████████████████████████▊     | 1.0 MB 26.5 MB/s e     |███████████████████████████     | 1.1 MB 26.5 MB/s e     |███████████████████████████▎    | 1.1 MB 26.5 MB/s e     |███████████████████████████▌    | 1.1 MB 26.5 MB/s e     |███████████████████████████▉    | 1.1 MB 26.5 MB/s e     |████████████████████████████    | 1.1 MB 26.5 MB/s e     |████████████████████████████▎   | 1.1 MB 26.5 MB/s e     |████████████████████████████▋   | 1.1 MB 26.5 MB/s e     |████████████████████████████▉   | 1.1 MB 26.5 MB/s e     |█████████████████████████████   | 1.1 MB 26.5 MB/s e     |█████████████████████████████▍  | 1.1 MB 26.5 MB/s e     |█████████████████████████████▋  | 1.2 MB 26.5 MB/s e     |█████████████████████████████▉  | 1.2 MB 26.5 MB/s e     |██████████████████████████████▏ | 1.2 MB 26.5 MB/s e     |██████████████████████████████▍ | 1.2 MB 26.5 MB/s e     |██████████████████████████████▋ | 1.2 MB 26.5 MB/s e     |███████████████████████████████ | 1.2 MB 26.5 MB/s e     |███████████████████████████████▏| 1.2 MB 26.5 MB/s e     |███████████████████████████████▌| 1.2 MB 26.5 MB/s e     |███████████████████████████████▊| 1.2 MB 26.5 MB/s e     |████████████████████████████████| 1.2 MB 26.5 MB/s e     |████████████████████████████████| 1.3 MB 26.5 MB/s
+Collecting typing-extensions<5.0.0,>=4.1.0
+  Downloading typing_extensions-4.13.2-py3-none-any.whl (45 kB)
+     |███████▏                        | 10 kB 86.6 MB/s et     |██████████████▎                 | 20 kB 114.2 MB/s e     |█████████████████████▌          | 30 kB 147.8 MB/s e     |████████████████████████████▋   | 40 kB 174.5 MB/s e     |████████████████████████████████| 45 kB 15.0 MB/s
+Collecting tabulate<1.0.0,>=0.4.4
+  Downloading tabulate-0.9.0-py3-none-any.whl (35 kB)
+Collecting multidict<7.0,>=4.5
+  Downloading multidict-6.1.0-cp38-cp38-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (129 kB)
+     |██▌                             | 10 kB 13.0 MB/s et     |█████                           | 20 kB 23.0 MB/s et     |███████▋                        | 30 kB 33.2 MB/s et     |██████████                      | 40 kB 42.3 MB/s et     |████████████▋                   | 51 kB 50.8 MB/s et     |███████████████▏                | 61 kB 58.2 MB/s et     |█████████████████▊              | 71 kB 16.5 MB/s et     |████████████████████▏           | 81 kB 18.5 MB/s et     |██████████████████████▊         | 92 kB 20.6 MB/s et     |█████████████████████████▎      | 102 kB 22.7 MB/s e     |███████████████████████████▉    | 112 kB 22.7 MB/s e     |██████████████████████████████▎ | 122 kB 22.7 MB/s e     |████████████████████████████████| 129 kB 22.7 MB/s
+Requirement already satisfied, skipping upgrade: attrs>=17.3.0 in /usr/lib/python3/dist-packages (from aiohttp<4.0.0,>=3.8.0->edge-tts) (19.3.0)
+Collecting aiohappyeyeballs>=2.3.0
+  Downloading aiohappyeyeballs-2.4.4-py3-none-any.whl (14 kB)
+Collecting async-timeout<6.0,>=4.0; python_version < "3.11"
+  Downloading async_timeout-5.0.1-py3-none-any.whl (6.2 kB)
+Collecting frozenlist>=1.1.1
+  Downloading frozenlist-1.5.0-cp38-cp38-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl (243 kB)
+     |█▍                              | 10 kB 10.4 MB/s et     |██▊                             | 20 kB 19.5 MB/s et     |████                            | 30 kB 28.1 MB/s et     |█████▍                          | 40 kB 36.4 MB/s et     |██████▊                         | 51 kB 36.6 MB/s et     |████████                        | 61 kB 20.7 MB/s et     |█████████▍                      | 71 kB 23.9 MB/s et     |██████████▉                     | 81 kB 26.2 MB/s et     |████████████▏                   | 92 kB 29.0 MB/s et     |█████████████▌                  | 102 kB 32.0 MB/s e     |██████████████▉                 | 112 kB 32.0 MB/s e     |████████████████▏               | 122 kB 32.0 MB/s e     |█████████████████▌              | 133 kB 32.0 MB/s e     |██████████████████▉             | 143 kB 32.0 MB/s e     |████████████████████▏           | 153 kB 32.0 MB/s e     |█████████████████████▋          | 163 kB 32.0 MB/s e     |███████████████████████         | 174 kB 32.0 MB/s e     |████████████████████████▎       | 184 kB 32.0 MB/s e     |█████████████████████████▋      | 194 kB 32.0 MB/s e     |███████████████████████████     | 204 kB 32.0 MB/s e     |████████████████████████████▎   | 215 kB 32.0 MB/s e     |█████████████████████████████▋  | 225 kB 32.0 MB/s e     |███████████████████████████████ | 235 kB 32.0 MB/s e     |████████████████████████████████| 243 kB 32.0 MB/s
+Collecting yarl<2.0,>=1.12.0
+  Downloading yarl-1.15.2-cp38-cp38-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (319 kB)
+     |█                               | 10 kB 30.6 MB/s et     |██                              | 20 kB 49.6 MB/s et     |███                             | 30 kB 68.8 MB/s et     |████                            | 40 kB 84.6 MB/s et     |█████▏                          | 51 kB 81.6 MB/s et     |██████▏                         | 61 kB 90.8 MB/s et     |███████▏                        | 71 kB 101.0 MB/s e     |████████▏                       | 81 kB 111.1 MB/s e     |█████████▎                      | 92 kB 114.9 MB/s e     |██████████▎                     | 102 kB 96.7 MB/s e     |███████████▎                    | 112 kB 96.7 MB/s e     |████████████▎                   | 122 kB 96.7 MB/s e     |█████████████▍                  | 133 kB 96.7 MB/s e     |██████████████▍                 | 143 kB 96.7 MB/s e     |███████████████▍                | 153 kB 96.7 MB/s e     |████████████████▍               | 163 kB 96.7 MB/s e     |█████████████████▌              | 174 kB 96.7 MB/s e     |██████████████████▌             | 184 kB 96.7 MB/s e     |███████████████████▌            | 194 kB 96.7 MB/s e     |████████████████████▌           | 204 kB 96.7 MB/s e     |█████████████████████▋          | 215 kB 96.7 MB/s e     |██████████████████████▋         | 225 kB 96.7 MB/s e     |███████████████████████▋        | 235 kB 96.7 MB/s e     |████████████████████████▋       | 245 kB 96.7 MB/s e     |█████████████████████████▊      | 256 kB 96.7 MB/s e     |██████████████████████████▊     | 266 kB 96.7 MB/s e     |███████████████████████████▊    | 276 kB 96.7 MB/s e     |████████████████████████████▊   | 286 kB 96.7 MB/s e     |█████████████████████████████▉  | 296 kB 96.7 MB/s e     |██████████████████████████████▉ | 307 kB 96.7 MB/s e     |███████████████████████████████▉| 317 kB 96.7 MB/s e     |████████████████████████████████| 319 kB 96.7 MB/s
+Collecting aiosignal>=1.1.2
+  Downloading aiosignal-1.3.1-py3-none-any.whl (7.6 kB)
+Collecting propcache>=0.2.0
+  Downloading propcache-0.2.0-cp38-cp38-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (213 kB)
+     |█▌                              | 10 kB 24.5 MB/s et     |███                             | 20 kB 28.3 MB/s et     |████▋                           | 30 kB 40.2 MB/s et     |██████▏                         | 40 kB 37.0 MB/s et     |███████▊                        | 51 kB 40.9 MB/s et     |█████████▏                      | 61 kB 47.8 MB/s et     |██████████▊                     | 71 kB 54.1 MB/s et     |████████████▎                   | 81 kB 60.5 MB/s et     |█████████████▉                  | 92 kB 51.2 MB/s et     |███████████████▍                | 102 kB 48.4 MB/s e     |████████████████▉               | 112 kB 48.4 MB/s e     |██████████████████▍             | 122 kB 48.4 MB/s e     |████████████████████            | 133 kB 48.4 MB/s e     |█████████████████████▌          | 143 kB 48.4 MB/s e     |███████████████████████         | 153 kB 48.4 MB/s e     |████████████████████████▌       | 163 kB 48.4 MB/s e     |██████████████████████████      | 174 kB 48.4 MB/s e     |███████████████████████████▋    | 184 kB 48.4 MB/s e     |█████████████████████████████▏  | 194 kB 48.4 MB/s e     |██████████████████████████████▊ | 204 kB 48.4 MB/s e     |████████████████████████████████| 213 kB 48.4 MB/s
+Requirement already satisfied, skipping upgrade: idna>=2.0 in /usr/lib/python3/dist-packages (from yarl<2.0,>=1.12.0->aiohttp<4.0.0,>=3.8.0->edge-tts) (2.8)
+Installing collected packages: certifi, typing-extensions, multidict, aiohappyeyeballs, async-timeout, frozenlist, propcache, yarl, aiosignal, aiohttp, tabulate, edge-tts
+  Attempting uninstall: certifi
+    Found existing installation: certifi 2019.11.28
+    Not uninstalling certifi at /usr/lib/python3/dist-packages, outside environment /usr
+    Can't uninstall 'certifi'. No files were found to uninstall.
+Successfully installed aiohappyeyeballs-2.4.4 aiohttp-3.10.11 aiosignal-1.3.1 async-timeout-5.0.1 certifi-2026.11.20 edge-tts-7.3.1 frozenlist-1.5.0 multidict-6.1.0 propcache-0.2.0 tabulate-0.9.0 typing-extensions-4.13.2 yarl-1.15.2
+Node: v20.20.2 | NPM: 10.8.2 | PM2: 7.1.4 | edge-tts: /usr/local/bin/edge-tts
+==> [3/6] Fetching Cutframe Studio source into /var/www/cutframe-studio...
+Cloning into '/tmp/cutframe-src'...
+remote: Enumerating objects: 38, done.
+remote: Counting objects: 100% (38/38), done.
+remote: Compressing objects: 100% (33/33), done.
+remote: Total 38 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+Unpacking objects: 100% (38/38), 2.77 MiB | 5.62 MiB/s, done.
+==> [4/6] Installing dependencies & building safely within 2 GB RAM (8 vCPU)...
+npm error code ERESOLVE
+npm error ERESOLVE could not resolve
+npm error
+npm error While resolving: vite@8.4.6
+npm error Found: esbuild@0.25.12
+npm error node_modules/esbuild
+npm error   dev esbuild@"^0.25.0" from the root project
+npm error
+npm error Could not resolve dependency:
+npm error peerOptional esbuild@"^0.27.0 || ^0.28.0" from vite@8.4.6
+npm error node_modules/vite
+npm error   vite@"^8.3.0" from the root project
+npm error   peer vite@"^5.2.0 || ^6 || ^7 || ^8" from @tailwindcss/vite@4.3.5
+npm error   node_modules/@tailwindcss/vite
+npm error     @tailwindcss/vite@"^4.3.3" from the root project
+npm error   1 more (@vitejs/plugin-react)
+npm error
+npm error Conflicting peer dependency: esbuild@0.28.2
+npm error node_modules/esbuild
+npm error   peerOptional esbuild@"^0.27.0 || ^0.28.0" from vite@8.4.6
+npm error   node_modules/vite
+npm error     vite@"^8.3.0" from the root project
+npm error     peer vite@"^5.2.0 || ^6 || ^7 || ^8" from @tailwindcss/vite@4.3.5
+npm error     node_modules/@tailwindcss/vite
+npm error       @tailwindcss/vite@"^4.3.3" from the root project
+npm error     1 more (@vitejs/plugin-react)
+npm error
+npm error Fix the upstream dependency conflict, or retry
+npm error this command with --force or --legacy-peer-deps
+npm error to accept an incorrect (and potentially broken) dependency resolution.
+npm error
+npm error
+npm error For a full report see:
+npm error /root/.npm/_logs/2026-12-28T09_52_24_543Z-eresolve-report.txt
+npm error A complete log of this run can be found in: /root/.npm/_logs/2026-12-28T09_52_24_543Z-debug-0.log
+root@stc:~#

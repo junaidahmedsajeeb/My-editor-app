@@ -431,7 +431,7 @@ function drawCoverSlate(
   const coverMedia = assets.coverImage ?? (state.clips[0] ? assets.mediaMap.get(state.clips[0].src) : null);
 
   if (coverMedia) {
-    drawCoverImage(ctx, coverMedia, w, h, 1.02 + localProgress * 0.06, 0, 0);
+    drawCoverImage(ctx, coverMedia, w, h, 1.02 + localProgress * 0.055, 0, 0);
   } else {
     const grad = ctx.createLinearGradient(0, 0, w, h);
     grad.addColorStop(0, "#1E222A");
@@ -440,15 +440,14 @@ function drawCoverSlate(
     ctx.fillRect(0, 0, w, h);
   }
 
-  // Editorial contrast scrim
-  const scrim = ctx.createLinearGradient(0, h * 0.25, 0, h);
-  scrim.addColorStop(0, "rgba(0,0,0,0.08)");
-  scrim.addColorStop(0.6, "rgba(0,0,0,0.56)");
-  scrim.addColorStop(1, "rgba(0,0,0,0.88)");
+  // Soft lower scrim so cream/studio covers stay luminous while bottom typography pops
+  const scrim = ctx.createLinearGradient(0, h * 0.42, 0, h);
+  scrim.addColorStop(0, "rgba(10, 15, 28, 0)");
+  scrim.addColorStop(0.58, "rgba(10, 15, 28, 0.58)");
+  scrim.addColorStop(1, "rgba(10, 15, 28, 0.92)");
   ctx.fillStyle = scrim;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle fade-in motion for typography
   const reveal = Math.min(1, localProgress / 0.35);
   const yLift = (1 - easeInOutCubic(reveal)) * (h * 0.025);
 
@@ -456,36 +455,107 @@ function drawCoverSlate(
   ctx.globalAlpha = reveal;
   ctx.textAlign = "center";
 
-  // Accent bar
-  const barW = Math.round(w * 0.14);
+  // Dual-tone brand accent rule
+  const barW = Math.round(w * 0.16);
   ctx.fillStyle = brandKit.primaryColor;
-  ctx.fillRect((w - barW) / 2, h * 0.67 + yLift, barW, Math.max(3, Math.round(h * 0.004)));
+  ctx.fillRect((w - barW) / 2, h * 0.65 + yLift, barW * 0.65, Math.max(4, Math.round(h * 0.0045)));
+  ctx.fillStyle = brandKit.secondaryColor || "#15C2B8";
+  ctx.fillRect((w - barW) / 2 + barW * 0.68, h * 0.65 + yLift, barW * 0.32, Math.max(4, Math.round(h * 0.0045)));
 
   // Headline
   const fontName = brandKit.font;
-  const headSize = Math.round(w * 0.082);
+  const headSize = Math.round(w * 0.076);
   ctx.font = `700 ${headSize}px "${fontName}", "Hind Siliguri", "Anek Bangla", Outfit, sans-serif`;
   ctx.fillStyle = "#FFFFFF";
-  ctx.shadowColor = "rgba(0,0,0,0.55)";
+  ctx.shadowColor = "rgba(0,0,0,0.58)";
   ctx.shadowBlur = 18;
 
-  const lines = wrapTextLines(ctx, brandKit.coverHeadline || state.projectName, w * 0.82);
+  const lines = wrapTextLines(ctx, brandKit.coverHeadline || state.projectName, w * 0.84);
   lines.slice(0, 2).forEach((line, i) => {
-    ctx.fillText(line, w / 2, h * 0.72 + i * headSize * 1.16 + yLift);
+    ctx.fillText(line, w / 2, h * 0.7 + i * headSize * 1.15 + yLift);
   });
 
   // Subhead
+  const nextY = h * 0.7 + lines.slice(0, 2).length * headSize * 1.12 + yLift;
   if (brandKit.coverSubhead) {
-    const subSize = Math.round(w * 0.032);
-    ctx.font = `500 ${subSize}px "Plus Jakarta Sans", "Noto Sans Bengali", sans-serif`;
-    ctx.fillStyle = brandKit.secondaryColor || "rgba(255,255,255,0.88)";
+    const subSize = Math.round(w * 0.031);
+    ctx.font = `500 ${subSize}px "Hind Siliguri", "Plus Jakarta Sans", "Noto Sans Bengali", sans-serif`;
+    ctx.fillStyle = "#F8FAFC";
     ctx.shadowBlur = 10;
-    ctx.fillText(
-      brandKit.coverSubhead,
-      w / 2,
-      h * 0.72 + lines.slice(0, 2).length * headSize * 1.12 + subSize * 1.1 + yLift
-    );
+    ctx.fillText(brandKit.coverSubhead, w / 2, nextY + subSize * 0.9);
   }
+
+  // Ad CTA Pill on Cover
+  if (brandKit.ctaEnabled !== false && brandKit.ctaText) {
+    const btnSize = Math.round(w * 0.033);
+    ctx.font = `700 ${btnSize}px "Hind Siliguri", Outfit, sans-serif`;
+    const textW = ctx.measureText(brandKit.ctaText).width;
+    const pillW = Math.min(w * 0.76, textW + Math.round(w * 0.1));
+    const pillH = Math.round(btnSize * 1.9);
+    const pillX = (w - pillW) / 2;
+    const pillY = h * 0.84 + yLift;
+
+    ctx.shadowColor = "rgba(0,0,0,0.45)";
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = brandKit.primaryColor || "#F99D1C";
+    roundRect(ctx, pillX, pillY, pillW, pillH, Math.round(pillH / 2));
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "#0F172A";
+    ctx.textBaseline = "middle";
+    ctx.fillText(brandKit.ctaText, w / 2, pillY + pillH / 2 + 1);
+  }
+
+  ctx.restore();
+}
+
+function drawAdCtaOutro(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  state: EditorState,
+  outroProgress: number
+): void {
+  const { brandKit } = state;
+  if (brandKit.ctaEnabled === false || !brandKit.ctaText) return;
+  const ease = easeInOutCubic(Math.min(1, outroProgress * 2.2));
+  const slideY = (1 - ease) * (h * 0.06);
+
+  ctx.save();
+  ctx.globalAlpha = ease;
+
+  const boxW = Math.round(w * 0.84);
+  const boxH = Math.round(h * 0.115);
+  const bx = (w - boxW) / 2;
+  const by = h * 0.845 + slideY;
+  const rad = Math.round(w * 0.032);
+
+  ctx.shadowColor = "rgba(0,0,0,0.58)";
+  ctx.shadowBlur = 24;
+  ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+  roundRect(ctx, bx, by, boxW, boxH, rad);
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = brandKit.primaryColor || "#F99D1C";
+  ctx.lineWidth = Math.max(2, Math.round(w * 0.004));
+  ctx.stroke();
+
+  const ctaSize = Math.round(w * 0.036);
+  ctx.font = `700 ${ctaSize}px "${brandKit.font}", "Hind Siliguri", sans-serif`;
+  ctx.fillStyle = brandKit.primaryColor || "#F99D1C";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(brandKit.ctaText, w / 2, by + boxH * (brandKit.ctaBadge ? 0.38 : 0.5));
+
+  if (brandKit.ctaBadge) {
+    const badgeSize = Math.round(w * 0.025);
+    ctx.font = `500 ${badgeSize}px "Hind Siliguri", "Plus Jakarta Sans", sans-serif`;
+    ctx.fillStyle = "#E2E8F0";
+    ctx.fillText(brandKit.ctaBadge, w / 2, by + boxH * 0.72);
+  }
+
   ctx.restore();
 }
 
@@ -534,8 +604,8 @@ function drawFilterOverlays(ctx: CanvasRenderingContext2D, w: number, h: number,
 function drawLogo(ctx: CanvasRenderingContext2D, w: number, h: number, state: EditorState, assets: RenderAssets): void {
   const { brandKit } = state;
   if (!brandKit.logoEnabled) return;
-  const padX = Math.round(w * 0.055);
-  const padY = Math.round(h * 0.048);
+  const padX = Math.round(w * 0.05);
+  const padY = Math.round(h * 0.044);
 
   ctx.save();
   ctx.globalAlpha = brandKit.logoOpacity;
@@ -546,7 +616,37 @@ function drawLogo(ctx: CanvasRenderingContext2D, w: number, h: number, state: Ed
     const targetH = targetW * aspect;
     const x = brandKit.logoPosition.includes("right") ? w - targetW - padX : padX;
     const y = brandKit.logoPosition.includes("bottom") ? h - targetH - padY : padY;
-    ctx.drawImage(assets.logoImage, x, y, targetW, targetH);
+
+    if (brandKit.logoStyle !== "clean") {
+      // Studio rounded badge trims outer whitespace & frames logo crisply over dark/bright video
+      const badgeH = Math.min(targetH * 0.72, targetW * 0.44);
+      const badgeW = targetW + Math.round(w * 0.024);
+      const bx = brandKit.logoPosition.includes("right") ? w - badgeW - padX : padX;
+      const by = brandKit.logoPosition.includes("bottom") ? h - badgeH - padY : padY;
+      const radius = Math.round(w * 0.022);
+
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.42)";
+      ctx.shadowBlur = Math.round(w * 0.024);
+      ctx.shadowOffsetY = Math.round(h * 0.004);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+      roundRect(ctx, bx, by, badgeW, badgeH, radius);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = brandKit.primaryColor || "rgba(249, 157, 28, 0.45)";
+      ctx.lineWidth = Math.max(1.5, Math.round(w * 0.003));
+      ctx.stroke();
+
+      roundRect(ctx, bx, by, badgeW, badgeH, radius);
+      ctx.clip();
+      const imgPadX = Math.round(w * 0.012);
+      const drawW = badgeW - imgPadX * 2;
+      const drawH = drawW * aspect;
+      ctx.drawImage(assets.logoImage, bx + imgPadX, by + (badgeH - drawH) / 2, drawW, drawH);
+      ctx.restore();
+    } else {
+      ctx.drawImage(assets.logoImage, x, y, targetW, targetH);
+    }
   } else {
     // Clean brand wordmark fallback when no image logo is uploaded
     const text = brandKit.name.trim() || "Brand";
@@ -794,5 +894,17 @@ export function drawFrame(
     if (activeCue) {
       drawSubtitle(ctx, activeCue, w, h, state);
     }
+  }
+
+  // Ad CTA end-card banner on final 1.6s of the ad
+  const totalDur = getTotalDuration(state);
+  const ctaWindow = 1.65;
+  if (
+    state.brandKit.ctaEnabled !== false &&
+    state.brandKit.ctaText &&
+    totalDur > coverDur + ctaWindow &&
+    time >= totalDur - ctaWindow
+  ) {
+    drawAdCtaOutro(ctx, w, h, state, (time - (totalDur - ctaWindow)) / ctaWindow);
   }
 }

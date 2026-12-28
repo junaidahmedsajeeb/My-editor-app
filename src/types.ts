@@ -147,6 +147,31 @@ export interface VoiceProfileAnalysis {
   speechSegments: Array<{ start: number; end: number }>;
 }
 
+export type AutotuneGender = "auto" | "female" | "male";
+
+export type AutotuneScale =
+  | "commercial_pop"
+  | "luxury_warm"
+  | "bright_major"
+  | "deep_podcast";
+
+export type VoiceMasterPresetId =
+  | "exact_original"
+  | "custom"
+  | "studio_broadcast"
+  | "velvet_beauty"
+  | "tiktok_hype"
+  | "deep_cinema"
+  | "crisp_podcast";
+
+export interface AutotuneSettings {
+  enabled: boolean;
+  gender: AutotuneGender;
+  scale: AutotuneScale;
+  retuneStrength: number; // 0 - 100
+  formantShift: number; // -6 to +6
+}
+
 export interface VoiceSettings {
   voiceId: VoiceId;
   language: ScriptLanguage;
@@ -160,6 +185,15 @@ export interface VoiceSettings {
   analysis?: VoiceProfileAnalysis | null;
   envelope?: number[]; // 20Hz normalized amplitude array (0..1) for live video sync
   syncVideoToVoice?: boolean;
+  autotune?: AutotuneSettings;
+  masterPreset?: VoiceMasterPresetId;
+  exactPassthrough?: boolean; // bypass EQ/FX/autotune completely so extracted audio plays identically to original
+  exciter?: number; // 0 - 100 harmonic brilliance
+  studioReverb?: number; // 0 - 100 boutique room ambience
+  vocalDouble?: number; // 0 - 100 stereo studio vocal doubler
+  deNoise?: number; // 0 - 100 boxiness & low-end clean
+  livePreview?: boolean; // auto-preview audio changes in real time
+  extractedPresetId?: string | null;
   volume: number; // 0 - 1.5
   pitchSemitones: number; // -12 to +12
   speed: number; // 0.75 - 1.4
@@ -201,12 +235,36 @@ export interface BrandKit {
   logoScale: number; // 0.08 - 0.32 of frame width
   logoOpacity: number; // 0.15 - 1.0
   logoEnabled: boolean;
+  logoStyle?: "clean" | "badge";
   coverEnabled: boolean;
   coverDuration: number; // seconds (0.8 - 3.5)
   coverImageUrl: string | null;
   coverHeadline: string;
   coverSubhead: string;
+  ctaEnabled?: boolean;
+  ctaText?: string;
+  ctaBadge?: string;
   savedFilters: SavedFilterPreset[];
+}
+
+export interface AdPresetBundle {
+  id: string;
+  name: string;
+  category: string;
+  tagline: string;
+  aspectRatio?: AspectRatio;
+  brandKit: BrandKit;
+  filterPreset: FilterPresetId;
+  musicTrackId: MusicTrackId;
+  bassPresetName: string;
+  subtitleStyle: SubtitleStyleId;
+  liveMode: LiveSceneMode;
+  voiceId: VoiceId;
+  voiceToneStyle: string;
+  voiceMasterPreset: VoiceMasterPresetId;
+  autotune: AutotuneSettings;
+  script: string;
+  subtitles: Array<{ start: number; end: number; text: string; highlightWord?: string }>;
 }
 
 export interface AiEditPlan {
@@ -234,6 +292,26 @@ export type ActivePanel =
   | "audio"
   | "captions"
   | "brand";
+
+export interface ExtractedAudioPreset {
+  id: string;
+  name: string;
+  banglaName: string;
+  category: string;
+  gender: "Female" | "Male";
+  durationSec: number;
+  audioUrl: string;
+  script: string;
+  subtitles: Array<{ start: number; end: number; text: string; highlightWord?: string }>;
+}
+
+export interface ServerSavedPreset {
+  id: string;
+  name: string;
+  savedAt: string;
+  summary: string;
+  state: EditorState;
+}
 
 export interface EditorState {
   projectName: string;

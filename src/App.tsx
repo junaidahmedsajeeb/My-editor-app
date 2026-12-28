@@ -18,15 +18,18 @@ import {
 } from "lucide-react";
 import type {
   ActivePanel,
+  AdPresetBundle,
   AiEditPlan,
   AspectRatio,
   BassEqSettings,
   BrandKit,
   ClipItem,
   EditorState,
+  ExtractedAudioPreset,
   FilterPresetId,
   FilterSettings,
   MusicTrackId,
+  ServerSavedPreset,
   SubtitleCue,
   TransitionType,
 } from "./types";
@@ -34,31 +37,50 @@ import {
   ASPECT_RATIO_DIMENSIONS,
   BANGLA_CATEGORY_TEMPLATES,
   BANGLA_SAMPLE_TEMPLATE,
+  BASS_EQ_PRESETS,
+  BEXORABD_ASSETS,
+  BEXORABD_BRAND_KIT,
   BUILT_IN_TRACKS,
   DEFAULT_BRAND_KIT,
   DEFAULT_FILTER,
+  EXTRACTED_AUDIO_PRESETS,
   FILTER_PRESETS,
   INITIAL_CLIPS,
-  INITIAL_SUBTITLES,
+  VOICE_MASTER_PRESETS,
 } from "./data/presets";
 import { drawFrame, getTotalDuration, type LoadedMedia, type RenderAssets } from "./engine/renderCanvas";
-import { audioEngine } from "./engine/audioEngine";
-import { analyzeVoiceSample, extractAudioEnvelope } from "./engine/voiceAnalyzer";
+import { audioBufferToWavBlob, audioEngine } from "./engine/audioEngine";
+import { analyzeVoiceSample, extractAudioEnvelope, trimVoiceAudioSilences } from "./engine/voiceAnalyzer";
+import { autoCutProjectToAd, type AdAutocutPace, type AutocutInsights } from "./engine/smartAutocut";
 import { formatTimecode } from "./utils/exportUtils";
 import { LeftToolPanels } from "./components/LeftToolPanels";
 import { Timeline } from "./components/Timeline";
 import { AutoEditModal, ExportModal, ServerSetupModal } from "./components/Modals";
 
 const BRAND_KITS_STORAGE_KEY = "cutframe_brand_kits_v1";
+const CUSTOM_AD_PRESETS_STORAGE_KEY = "cutframe_custom_ad_presets_v1";
 
 function loadSavedBrandKits(): BrandKit[] {
   try {
     const raw = localStorage.getItem(BRAND_KITS_STORAGE_KEY);
-    if (!raw) return [DEFAULT_BRAND_KIT];
+    if (!raw) return [BEXORABD_BRAND_KIT];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : [DEFAULT_BRAND_KIT];
+    if (!Array.isArray(parsed) || parsed.length === 0) return [BEXORABD_BRAND_KIT];
+    const hasBexora = parsed.some((k: BrandKit) => k.id === BEXORABD_BRAND_KIT.id);
+    return hasBexora ? parsed : [BEXORABD_BRAND_KIT, ...parsed];
   } catch {
-    return [DEFAULT_BRAND_KIT];
+    return [BEXORABD_BRAND_KIT];
+  }
+}
+
+function loadCustomAdPresets(): AdPresetBundle[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_AD_PRESETS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
   }
 }
 
@@ -71,53 +93,77 @@ const TOOL_RAIL: Array<{ id: ActivePanel; label: string; icon: typeof Film }> = 
   { id: "brand", label: "Brand Kit", icon: Palette },
 ];
 
+const DEFAULT_EXTRACTED_AUDIO = EXTRACTED_AUDIO_PRESETS[0];
+
+const DEFAULT_EXTRACTED_SUBTITLES: SubtitleCue[] = DEFAULT_EXTRACTED_AUDIO.subtitles.map((cue, idx) => ({
+  id: `default-sub-${idx + 1}`,
+  start: Number((DEFAULT_BRAND_KIT.coverDuration + cue.start).toFixed(2)),
+  end: Number((DEFAULT_BRAND_KIT.coverDuration + cue.end).toFixed(2)),
+  text: cue.text,
+  highlightWord: cue.highlightWord,
+}));
+
 export default function App() {
   const [state, setState] = useState<EditorState>({
-    projectName: "Solis Serum Launch Reel",
+    projectName: "BexoraBD Launch Reel",
     aspectRatio: "9:16",
     clips: INITIAL_CLIPS,
     filter: DEFAULT_FILTER,
-    subtitles: INITIAL_SUBTITLES,
+    subtitles: DEFAULT_EXTRACTED_SUBTITLES,
     subtitleSettings: {
       enabled: true,
       style: "kinetic",
       fontSize: 48,
       yPosition: 0.78,
       textColor: "#FFFFFF",
-      highlightColor: "#FF5C35",
+      highlightColor: "#F99D1C",
       bgOpacity: 0.65,
     },
     voice: {
-      voiceId: "en-US-AriaNeural",
-      language: "en-US",
+      voiceId: "bn-bd-nabanita-luxe",
+      language: "bn-BD",
       engine: "free_local",
-      toneStyle: "Soft, confident, poised luxury beauty commercial narrator with deliberate pacing",
-      script:
-        "Meet the radiance drop everyone is talking about. Cold-pressed botanical lipids for instant glass glow. Crafted in small batches, wrapped in matte stone. Shop the limited launch today with free shipping.",
-      audioUrl: null,
+      toneStyle: DEFAULT_EXTRACTED_AUDIO.banglaName,
+      script: DEFAULT_EXTRACTED_AUDIO.script,
+      audioUrl: DEFAULT_EXTRACTED_AUDIO.audioUrl,
       audioBase64: null,
       sampleAudioUrl: null,
       sampleName: null,
       analysis: null,
       envelope: [],
       syncVideoToVoice: true,
+      autotune: {
+        enabled: false,
+        gender: "female",
+        scale: "commercial_pop",
+        retuneStrength: 0,
+        formantShift: 0,
+      },
+      masterPreset: "exact_original",
+      exactPassthrough: true,
+      extractedPresetId: DEFAULT_EXTRACTED_AUDIO.id,
+      exciter: 0,
+      studioReverb: 0,
+      vocalDouble: 0,
+      deNoise: 0,
+      livePreview: true,
       volume: 1.0,
       pitchSemitones: 0,
       speed: 1.0,
-      warmth: 2,
-      presence: 3,
-      startOffset: 1.4,
+      warmth: 0,
+      presence: 0,
+      startOffset: DEFAULT_BRAND_KIT.coverDuration,
       enabled: true,
     },
     music: {
-      trackId: "luxury_groove",
+      trackId: "none",
       customAudioUrl: null,
       customTrackName: null,
       bpm: 98,
       volume: 0.42,
       autoDuck: true,
       autoSyncBeats: false,
-      enabled: true,
+      enabled: false,
     },
     bassEq: {
       subBass: 6,
@@ -132,7 +178,10 @@ export default function App() {
   });
 
   const [savedBrandKits, setSavedBrandKits] = useState<BrandKit[]>(() => loadSavedBrandKits());
-  const [activePanel, setActivePanel] = useState<ActivePanel>("media");
+  const [customAdPresets, setCustomAdPresets] = useState<AdPresetBundle[]>(() => loadCustomAdPresets());
+  const [serverPresets, setServerPresets] = useState<ServerSavedPreset[]>([]);
+  const [serverPresetBusy, setServerPresetBusy] = useState(false);
+  const [activePanel, setActivePanel] = useState<ActivePanel>("audio");
   const [selectedClipId, setSelectedClipId] = useState<string | null>(INITIAL_CLIPS[0].id);
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -146,6 +195,10 @@ export default function App() {
   );
   const [voiceGenerating, setVoiceGenerating] = useState(false);
   const [voiceAnalyzing, setVoiceAnalyzing] = useState(false);
+  const [voiceTrimming, setVoiceTrimming] = useState(false);
+  const [isAuditioningVoice, setIsAuditioningVoice] = useState(false);
+  const [autocutBusy, setAutocutBusy] = useState(false);
+  const [autocutInsights, setAutocutInsights] = useState<AutocutInsights | null>(null);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [mediaRevision, setMediaRevision] = useState(0);
@@ -156,6 +209,7 @@ export default function App() {
   const playStartPerfRef = useRef(0);
   const playStartOffsetRef = useRef(0);
   const quickUploadRef = useRef<HTMLInputElement | null>(null);
+  const speechPreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const assetsRef = useRef<RenderAssets>({
     mediaMap: new Map<string, LoadedMedia>(),
@@ -165,6 +219,36 @@ export default function App() {
 
   stateRef.current = state;
   currentTimeRef.current = currentTime;
+
+  useEffect(() => {
+    return audioEngine.subscribeAuditionState(setIsAuditioningVoice);
+  }, []);
+
+  // Load initial audio envelope & saved server presets on startup
+  useEffect(() => {
+    let active = true;
+    void extractAudioEnvelope(DEFAULT_EXTRACTED_AUDIO.audioUrl).then((envelope) => {
+      if (!active || envelope.length === 0) return;
+      setState((prev) =>
+        prev.voice.extractedPresetId === DEFAULT_EXTRACTED_AUDIO.id && (prev.voice.envelope?.length ?? 0) === 0
+          ? { ...prev, voice: { ...prev.voice, envelope } }
+          : prev
+      );
+    });
+    void fetch("/api/presets")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && Array.isArray(data.presets)) {
+          setServerPresets(data.presets);
+        }
+      })
+      .catch(() => {
+        // ignore startup offline fetch errors
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -555,6 +639,8 @@ export default function App() {
         script: BANGLA_SAMPLE_TEMPLATE.script,
         audioUrl: null,
         audioBase64: null,
+        extractedPresetId: null,
+        exactPassthrough: false,
       },
       subtitles: BANGLA_SAMPLE_TEMPLATE.subtitles.map((cue, idx) => ({
         id: `bn-sub-${Date.now()}-${idx}`,
@@ -567,22 +653,188 @@ export default function App() {
     showToast("Loaded Bangladeshi Bangla preset (বাংলা)");
   };
 
+  const handleApplyExtractedAudio = async (preset: ExtractedAudioPreset) => {
+    const coverDur = stateRef.current.brandKit.coverEnabled ? stateRef.current.brandKit.coverDuration : 0;
+    const isEnglish = preset.id === "extracted-voice-2";
+    const nextVoice: EditorState["voice"] = {
+      ...stateRef.current.voice,
+      language: isEnglish ? "en-US" : "bn-BD",
+      engine: "free_local",
+      toneStyle: preset.banglaName,
+      script: preset.script,
+      audioUrl: preset.audioUrl,
+      audioBase64: null,
+      extractedPresetId: preset.id,
+      masterPreset: "exact_original",
+      exactPassthrough: true,
+      warmth: 0,
+      presence: 0,
+      exciter: 0,
+      studioReverb: 0,
+      vocalDouble: 0,
+      deNoise: 0,
+      pitchSemitones: 0,
+      speed: 1.0,
+      autotune: {
+        enabled: false,
+        gender: preset.gender === "Male" ? "male" : "female",
+        scale: "commercial_pop",
+        retuneStrength: 0,
+        formantShift: 0,
+      },
+      startOffset: coverDur,
+      syncVideoToVoice: true,
+      enabled: true,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      voice: nextVoice,
+      music: {
+        ...prev.music,
+        trackId: "none",
+        enabled: false,
+      },
+      subtitles: preset.subtitles.map((cue, idx) => ({
+        id: `ext-sub-${Date.now()}-${idx}`,
+        start: Number(Math.max(0, coverDur + cue.start).toFixed(2)),
+        end: Number(Math.max(0.5, coverDur + cue.end).toFixed(2)),
+        text: cue.text,
+        highlightWord: cue.highlightWord,
+      })),
+    }));
+
+    showToast(`Exact audio loaded: ${preset.name}`);
+    if (nextVoice.livePreview !== false && !isPlaying && !muted) {
+      void audioEngine.startRealtimeVoiceAudition(nextVoice, 6000);
+    }
+
+    const envelope = await extractAudioEnvelope(preset.audioUrl);
+    if (envelope.length > 0) {
+      setState((prev) =>
+        prev.voice.extractedPresetId === preset.id
+          ? { ...prev, voice: { ...prev.voice, envelope } }
+          : prev
+      );
+    }
+  };
+
   const handleUpdateVoice = (patch: Partial<EditorState["voice"]>) => {
-    setState((prev) => {
-      const nextVoiceId = patch.voiceId ?? prev.voice.voiceId;
-      const isFreeVoice = nextVoiceId.startsWith("bn-") || nextVoiceId.startsWith("en-US-");
-      const nextEngine = patch.engine ?? (patch.voiceId ? (isFreeVoice ? "free_local" : "gemini") : prev.voice.engine);
-      const nextLanguage = patch.language ?? (patch.voiceId ? (nextVoiceId.startsWith("bn-") ? "bn-BD" : "en-US") : prev.voice.language);
-      return {
+    const prevVoice = stateRef.current.voice;
+    const nextVoiceId = patch.voiceId ?? prevVoice.voiceId;
+    const isFreeVoice = nextVoiceId.startsWith("bn-") || nextVoiceId.startsWith("en-US-");
+    const nextEngine = patch.engine ?? (patch.voiceId ? (isFreeVoice ? "free_local" : "gemini") : prevVoice.engine);
+    const nextLanguage = patch.language ?? (patch.voiceId ? (nextVoiceId.startsWith("bn-") ? "bn-BD" : "en-US") : prevVoice.language);
+    const nextVoice: EditorState["voice"] = {
+      ...prevVoice,
+      ...patch,
+      engine: nextEngine,
+      language: nextLanguage,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      voice: {
+        ...prev.voice,
+        ...patch,
+        engine: nextEngine,
+        language: nextLanguage,
+      },
+    }));
+
+    const isAcousticChange =
+      "pitchSemitones" in patch ||
+      "speed" in patch ||
+      "warmth" in patch ||
+      "presence" in patch ||
+      "volume" in patch ||
+      "exciter" in patch ||
+      "studioReverb" in patch ||
+      "vocalDouble" in patch ||
+      "deNoise" in patch ||
+      "autotune" in patch ||
+      "masterPreset" in patch ||
+      "exactPassthrough" in patch ||
+      "toneStyle" in patch ||
+      "voiceId" in patch;
+
+    if (nextVoice.livePreview !== false && isAcousticChange && !isPlaying && !muted) {
+      if (nextVoice.audioUrl && nextVoice.enabled) {
+        // Real-time looped DSP & autotune preview while tweaking any parameter
+        void audioEngine.startRealtimeVoiceAudition(nextVoice, 4200);
+      } else if (
+        ("voiceId" in patch || "toneStyle" in patch || "pitchSemitones" in patch || "speed" in patch) &&
+        typeof window !== "undefined" &&
+        "speechSynthesis" in window &&
+        nextVoice.script.trim()
+      ) {
+        if (speechPreviewTimerRef.current) clearTimeout(speechPreviewTimerRef.current);
+        speechPreviewTimerRef.current = setTimeout(() => {
+          window.speechSynthesis.cancel();
+          const firstSentence = nextVoice.script.split(/[।.!?]/)[0]?.trim() || nextVoice.script.slice(0, 75);
+          const utter = new SpeechSynthesisUtterance(firstSentence);
+          utter.lang = nextVoice.voiceId.startsWith("bn-") ? "bn-BD" : "en-US";
+          utter.rate = Math.max(0.6, Math.min(1.5, nextVoice.speed));
+          utter.pitch = Math.max(0.5, Math.min(2, 1 + nextVoice.pitchSemitones / 12));
+          const voices = window.speechSynthesis.getVoices();
+          const match =
+            voices.find((v) => v.lang.toLowerCase().includes("bn-bd")) ||
+            voices.find((v) => v.lang.toLowerCase().includes("bn")) ||
+            voices.find((v) => v.lang.toLowerCase().includes("en"));
+          if (match) utter.voice = match;
+          window.speechSynthesis.speak(utter);
+        }, 160);
+      }
+    }
+  };
+
+  const handleToggleVoiceAudition = () => {
+    if (isAuditioningVoice) {
+      audioEngine.stopVoiceOnly();
+      return;
+    }
+    const v = stateRef.current.voice;
+    if (v.audioUrl) {
+      void audioEngine.startRealtimeVoiceAudition(v);
+    } else if (typeof window !== "undefined" && "speechSynthesis" in window && v.script.trim()) {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(v.script);
+      utter.lang = v.voiceId.startsWith("bn-") ? "bn-BD" : "en-US";
+      utter.rate = Math.max(0.6, Math.min(1.5, v.speed));
+      utter.pitch = Math.max(0.5, Math.min(2, 1 + v.pitchSemitones / 12));
+      window.speechSynthesis.speak(utter);
+    }
+  };
+
+  const handleTrimVoiceSilences = async () => {
+    const v = stateRef.current.voice;
+    if (!v.audioUrl) return;
+    setVoiceTrimming(true);
+    try {
+      const { url, envelope, savedSec } = await trimVoiceAudioSilences(v.audioUrl, audioBufferToWavBlob);
+      setState((prev) => ({
         ...prev,
         voice: {
           ...prev.voice,
-          ...patch,
-          engine: nextEngine,
-          language: nextLanguage,
+          audioUrl: url,
+          audioBase64: null,
+          envelope,
+          syncVideoToVoice: true,
         },
-      };
-    });
+      }));
+      showToast(
+        savedSec > 0.1
+          ? `Trimmed ${savedSec}s dead silence & normalized loudness`
+          : "Voice track loudness normalized cleanly"
+      );
+      if (stateRef.current.voice.livePreview !== false && !isPlaying) {
+        void audioEngine.startRealtimeVoiceAudition({ ...stateRef.current.voice, audioUrl: url }, 4200);
+      }
+    } catch {
+      showToast("Could not trim voice track.");
+    } finally {
+      setVoiceTrimming(false);
+    }
   };
 
   const synthesizeVoiceover = async (overrideScript?: string, overrideVoiceId?: string, overrideTone?: string) => {
@@ -705,6 +957,186 @@ export default function App() {
     showToast(`Cuts synced to ${state.music.bpm} BPM (${snappedDur}s per clip)`);
   };
 
+  const handleSmartAdAutoCut = async (pace: AdAutocutPace = "balanced_ad") => {
+    setAutocutBusy(true);
+    try {
+      const { nextState, summary, insights } = await autoCutProjectToAd(stateRef.current, pace);
+      setState(nextState);
+      setAutocutInsights(insights);
+      if (nextState.clips[0]) {
+        setSelectedClipId(nextState.clips[0].id);
+      }
+      void handleSeek(0);
+      showToast(summary);
+    } catch {
+      showToast("Could not analyze clips for auto-cut.");
+    } finally {
+      setAutocutBusy(false);
+    }
+  };
+
+  const handleApplyBexoraTheme = (coverVariant: "hero" | "emblem" = "hero") => {
+    const coverImg =
+      coverVariant === "emblem" ? BEXORABD_ASSETS.coverEmblem : BEXORABD_ASSETS.coverHero;
+    const studioCrisp = FILTER_PRESETS.find((f) => f.id === "studio_crisp") ?? FILTER_PRESETS[1];
+    setState((prev) => ({
+      ...prev,
+      projectName: "BexoraBD Launch Reel",
+      brandKit: {
+        ...BEXORABD_BRAND_KIT,
+        coverImageUrl: coverImg,
+        savedFilters: prev.brandKit.savedFilters,
+      },
+      filter: {
+        preset: studioCrisp.id,
+        intensity: 0.9,
+        ...studioCrisp.settings,
+      },
+      subtitleSettings: {
+        ...prev.subtitleSettings,
+        highlightColor: "#F99D1C",
+        style: "kinetic",
+        enabled: true,
+      },
+    }));
+    void handleSeek(0.1);
+    showToast(
+      coverVariant === "emblem"
+        ? "Applied BexoraBD Emblem Smart Theme"
+        : "Applied BexoraBD Default Smart Theme"
+    );
+  };
+
+  const handleApplyAdPreset = (preset: AdPresetBundle) => {
+    const filterPreset = FILTER_PRESETS.find((f) => f.id === preset.filterPreset) ?? FILTER_PRESETS[2];
+    const musicMeta = BUILT_IN_TRACKS.find((t) => t.id === preset.musicTrackId) ?? BUILT_IN_TRACKS[1];
+    const bassMeta = BASS_EQ_PRESETS.find((b) => b.name === preset.bassPresetName) ?? BASS_EQ_PRESETS[1];
+    const masterMeta = VOICE_MASTER_PRESETS.find((m) => m.id === preset.voiceMasterPreset) ?? VOICE_MASTER_PRESETS[0];
+    const coverDur = preset.brandKit.coverEnabled ? preset.brandKit.coverDuration : 0;
+    const isBanglaVoice = preset.voiceId.startsWith("bn-");
+
+    setState((prev) => ({
+      ...prev,
+      projectName: preset.name,
+      aspectRatio: preset.aspectRatio ?? prev.aspectRatio,
+      brandKit: {
+        ...preset.brandKit,
+        savedFilters: prev.brandKit.savedFilters,
+      },
+      filter: {
+        preset: filterPreset.id,
+        intensity: 0.92,
+        ...filterPreset.settings,
+      },
+      music: {
+        ...prev.music,
+        trackId: musicMeta.id,
+        bpm: musicMeta.bpm,
+        enabled: true,
+        autoDuck: true,
+      },
+      bassEq: {
+        ...bassMeta.values,
+        presetName: bassMeta.name,
+      },
+      subtitleSettings: {
+        ...prev.subtitleSettings,
+        enabled: true,
+        style: preset.subtitleStyle,
+        highlightColor: preset.brandKit.primaryColor,
+      },
+      clips: prev.clips.map((c) => ({
+        ...c,
+        liveMode: preset.liveMode,
+        voiceReactive: true,
+      })),
+      voice: {
+        ...prev.voice,
+        voiceId: preset.voiceId,
+        language: isBanglaVoice ? "bn-BD" : "en-US",
+        engine: "free_local",
+        toneStyle: preset.voiceToneStyle,
+        masterPreset: preset.voiceMasterPreset,
+        exactPassthrough: preset.voiceMasterPreset === "exact_original",
+        extractedPresetId: null,
+        warmth: masterMeta.warmth,
+        presence: masterMeta.presence,
+        exciter: masterMeta.exciter,
+        studioReverb: masterMeta.studioReverb,
+        vocalDouble: masterMeta.vocalDouble,
+        deNoise: masterMeta.deNoise,
+        autotune: { ...preset.autotune },
+        script: preset.script,
+        audioUrl: null,
+        audioBase64: null,
+        startOffset: Math.max(1.2, coverDur),
+        syncVideoToVoice: true,
+        enabled: true,
+      },
+      subtitles: preset.subtitles.map((cue, idx) => ({
+        id: `ad-sub-${Date.now()}-${idx}`,
+        start: Number(Math.max(0, cue.start).toFixed(2)),
+        end: Number(Math.max(cue.start + 0.5, cue.end).toFixed(2)),
+        text: cue.text,
+        highlightWord: cue.highlightWord,
+      })),
+    }));
+    void handleSeek(0.1);
+    showToast(`Applied Ad Preset: ${preset.name}`);
+  };
+
+  const handleSaveCustomAdPreset = (name: string) => {
+    const s = stateRef.current;
+    const bundle: AdPresetBundle = {
+      id: `custom-ad-${Date.now()}`,
+      name,
+      category: "Custom Ad",
+      tagline: `${s.brandKit.name} · ${s.aspectRatio} · ${s.filter.preset.replace(/_/g, " ")}`,
+      aspectRatio: s.aspectRatio,
+      brandKit: { ...s.brandKit },
+      filterPreset: s.filter.preset,
+      musicTrackId: s.music.trackId,
+      bassPresetName: s.bassEq.presetName,
+      subtitleStyle: s.subtitleSettings.style,
+      liveMode: s.clips[0]?.liveMode ?? "woman_model",
+      voiceId: s.voice.voiceId,
+      voiceToneStyle: s.voice.toneStyle,
+      voiceMasterPreset: s.voice.masterPreset ?? "studio_broadcast",
+      autotune: s.voice.autotune ?? {
+        enabled: true,
+        gender: "auto",
+        scale: "commercial_pop",
+        retuneStrength: 58,
+        formantShift: 0,
+      },
+      script: s.voice.script,
+      subtitles: s.subtitles.map((c) => ({
+        start: c.start,
+        end: c.end,
+        text: c.text,
+        highlightWord: c.highlightWord,
+      })),
+    };
+    const next = [bundle, ...customAdPresets].slice(0, 10);
+    setCustomAdPresets(next);
+    try {
+      localStorage.setItem(CUSTOM_AD_PRESETS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore quota error
+    }
+    showToast(`Saved Ad Preset "${name}"`);
+  };
+
+  const handleDeleteCustomAdPreset = (id: string) => {
+    const next = customAdPresets.filter((p) => p.id !== id);
+    setCustomAdPresets(next);
+    try {
+      localStorage.setItem(CUSTOM_AD_PRESETS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
   const handleSaveBrandKit = () => {
     const kitToSave: BrandKit = {
       ...state.brandKit,
@@ -727,6 +1159,162 @@ export default function App() {
       localStorage.setItem(BRAND_KITS_STORAGE_KEY, JSON.stringify(next));
     } catch {
       // ignore
+    }
+  };
+
+  const persistMediaUrlToServer = async (url: string | null | undefined): Promise<string | null> => {
+    if (!url) return null;
+    if (
+      url.startsWith("/assets/") ||
+      url.startsWith("/api/presets/media/") ||
+      url.startsWith("http://") ||
+      url.startsWith("https://")
+    ) {
+      return url;
+    }
+    if (url.startsWith("data:") && url.length < 180_000) {
+      return url;
+    }
+    try {
+      const resp = await fetch(url);
+      const blob = await resp.blob();
+      const base64Data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || "");
+          const idx = result.indexOf(",");
+          resolve(idx >= 0 ? result.slice(idx + 1) : result);
+        };
+        reader.onerror = () => reject(new Error("Failed reading media blob"));
+        reader.readAsDataURL(blob);
+      });
+      const mimeType = (blob.type || "audio/mpeg").split(";")[0].trim();
+      const uploadRes = await fetch("/api/presets/media", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mimeType, dataBase64: base64Data }),
+      });
+      const uploaded = await uploadRes.json();
+      if (uploadRes.ok && typeof uploaded?.url === "string") {
+        return uploaded.url;
+      }
+    } catch {
+      // fall back to original URL if server upload fails
+    }
+    return url;
+  };
+
+  const handleSavePresetToServer = async (name: string) => {
+    setServerPresetBusy(true);
+    try {
+      const s = stateRef.current;
+      const [
+        persistedVoiceUrl,
+        persistedSampleUrl,
+        persistedMusicUrl,
+        persistedLogoUrl,
+        persistedCoverUrl,
+        persistedClips,
+      ] = await Promise.all([
+        persistMediaUrlToServer(s.voice.audioUrl),
+        persistMediaUrlToServer(s.voice.sampleAudioUrl),
+        persistMediaUrlToServer(s.music.customAudioUrl),
+        persistMediaUrlToServer(s.brandKit.logoUrl),
+        persistMediaUrlToServer(s.brandKit.coverImageUrl),
+        Promise.all(
+          s.clips.map(async (c) => ({
+            ...c,
+            src: (await persistMediaUrlToServer(c.src)) ?? c.src,
+            productOverlaySrc: c.productOverlaySrc
+              ? (await persistMediaUrlToServer(c.productOverlaySrc)) ?? c.productOverlaySrc
+              : undefined,
+          }))
+        ),
+      ]);
+
+      const persistedState: EditorState = {
+        ...s,
+        clips: persistedClips,
+        voice: {
+          ...s.voice,
+          audioUrl: persistedVoiceUrl,
+          audioBase64: null,
+          sampleAudioUrl: persistedSampleUrl,
+        },
+        music: {
+          ...s.music,
+          customAudioUrl: persistedMusicUrl,
+        },
+        brandKit: {
+          ...s.brandKit,
+          logoUrl: persistedLogoUrl,
+          coverImageUrl: persistedCoverUrl,
+        },
+      };
+
+      const preset: ServerSavedPreset = {
+        id: `srv-preset-${Date.now()}`,
+        name: name.trim().slice(0, 100) || `${s.projectName} Preset`,
+        savedAt: new Date().toISOString(),
+        summary: `${s.aspectRatio} · ${s.voice.speed.toFixed(2)}× · ${s.clips.length} clips · ${
+          s.voice.exactPassthrough || s.voice.masterPreset === "exact_original"
+            ? "Exact Audio"
+            : s.voice.masterPreset || "Custom FX"
+        }`,
+        state: persistedState,
+      };
+
+      const res = await fetch("/api/presets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preset }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || "Failed to save preset on server.");
+      }
+      if (Array.isArray(data.presets)) {
+        setServerPresets(data.presets);
+      }
+      showToast(`Saved "${preset.name}" to server`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not save preset to server.");
+    } finally {
+      setServerPresetBusy(false);
+    }
+  };
+
+  const handleLoadServerPreset = (preset: ServerSavedPreset) => {
+    audioEngine.stop();
+    setIsPlaying(false);
+    setState(preset.state);
+    if (preset.state.clips[0]) {
+      setSelectedClipId(preset.state.clips[0].id);
+    }
+    void handleSeek(0);
+    if (preset.state.voice.audioUrl && (preset.state.voice.envelope?.length ?? 0) === 0) {
+      void extractAudioEnvelope(preset.state.voice.audioUrl).then((envelope) => {
+        if (envelope.length > 0) {
+          setState((prev) => ({ ...prev, voice: { ...prev.voice, envelope } }));
+        }
+      });
+    }
+    showToast(`Loaded server preset: ${preset.name}`);
+  };
+
+  const handleDeleteServerPreset = async (id: string) => {
+    setServerPresetBusy(true);
+    try {
+      const res = await fetch(`/api/presets/${encodeURIComponent(id)}`, { method: "DELETE" });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.presets)) {
+        setServerPresets(data.presets);
+        showToast("Removed server preset");
+      }
+    } catch {
+      showToast("Failed deleting server preset");
+    } finally {
+      setServerPresetBusy(false);
     }
   };
 
@@ -817,6 +1405,9 @@ export default function App() {
             activePanel={activePanel}
             state={state}
             savedBrandKits={savedBrandKits}
+            customAdPresets={customAdPresets}
+            serverPresets={serverPresets}
+            serverPresetBusy={serverPresetBusy}
             selectedClipId={selectedClipId}
             isPlaying={isPlaying}
             onSelectClip={setSelectedClipId}
@@ -880,9 +1471,14 @@ export default function App() {
               showToast(`Saved filter "${name}" to Brand Kit`);
             }}
             onUpdateVoice={handleUpdateVoice}
+            onApplyExtractedAudio={(preset) => void handleApplyExtractedAudio(preset)}
             onGenerateVoiceover={() => synthesizeVoiceover()}
             voiceGenerating={voiceGenerating}
             voiceError={voiceError}
+            onTrimVoiceSilences={handleTrimVoiceSilences}
+            voiceTrimming={voiceTrimming}
+            isAuditioningVoice={isAuditioningVoice}
+            onToggleVoiceAudition={handleToggleVoiceAudition}
             onUpdateMusic={(patch) => setState((prev) => ({ ...prev, music: { ...prev.music, ...patch } }))}
             onSelectMusicTrack={(trackId) => {
               const meta = BUILT_IN_TRACKS.find((t) => t.id === trackId);
@@ -897,6 +1493,16 @@ export default function App() {
               }));
             }}
             onAutoSyncBeats={handleAutoSyncBeats}
+            onSmartAutoCut={handleSmartAdAutoCut}
+            autocutBusy={autocutBusy}
+            autocutInsights={autocutInsights}
+            onApplyBexoraTheme={handleApplyBexoraTheme}
+            onApplyAdPreset={handleApplyAdPreset}
+            onSaveCustomAdPreset={handleSaveCustomAdPreset}
+            onDeleteCustomAdPreset={handleDeleteCustomAdPreset}
+            onSavePresetToServer={handleSavePresetToServer}
+            onLoadServerPreset={handleLoadServerPreset}
+            onDeleteServerPreset={handleDeleteServerPreset}
             onUpdateBassEq={(patch: Partial<BassEqSettings>) =>
               setState((prev) => ({ ...prev, bassEq: { ...prev.bassEq, ...patch } }))
             }
@@ -1089,6 +1695,9 @@ export default function App() {
                   activePanel={activePanel}
                   state={state}
                   savedBrandKits={savedBrandKits}
+                  customAdPresets={customAdPresets}
+                  serverPresets={serverPresets}
+                  serverPresetBusy={serverPresetBusy}
                   selectedClipId={selectedClipId}
                   isPlaying={isPlaying}
                   onSelectClip={setSelectedClipId}
@@ -1152,9 +1761,14 @@ export default function App() {
                     showToast(`Saved filter "${name}" to Brand Kit`);
                   }}
                   onUpdateVoice={handleUpdateVoice}
+                  onApplyExtractedAudio={(preset) => void handleApplyExtractedAudio(preset)}
                   onGenerateVoiceover={() => synthesizeVoiceover()}
                   voiceGenerating={voiceGenerating}
                   voiceError={voiceError}
+                  onTrimVoiceSilences={handleTrimVoiceSilences}
+                  voiceTrimming={voiceTrimming}
+                  isAuditioningVoice={isAuditioningVoice}
+                  onToggleVoiceAudition={handleToggleVoiceAudition}
                   onUpdateMusic={(patch) => setState((prev) => ({ ...prev, music: { ...prev.music, ...patch } }))}
                   onSelectMusicTrack={(trackId) => {
                     const meta = BUILT_IN_TRACKS.find((t) => t.id === trackId);
@@ -1169,6 +1783,16 @@ export default function App() {
                     }));
                   }}
                   onAutoSyncBeats={handleAutoSyncBeats}
+                  onSmartAutoCut={handleSmartAdAutoCut}
+                  autocutBusy={autocutBusy}
+                  autocutInsights={autocutInsights}
+                  onApplyBexoraTheme={handleApplyBexoraTheme}
+                  onApplyAdPreset={handleApplyAdPreset}
+                  onSaveCustomAdPreset={handleSaveCustomAdPreset}
+                  onDeleteCustomAdPreset={handleDeleteCustomAdPreset}
+                  onSavePresetToServer={handleSavePresetToServer}
+                  onLoadServerPreset={handleLoadServerPreset}
+                  onDeleteServerPreset={handleDeleteServerPreset}
                   onUpdateBassEq={(patch: Partial<BassEqSettings>) =>
                     setState((prev) => ({ ...prev, bassEq: { ...prev.bassEq, ...patch } }))
                   }
@@ -1230,6 +1854,8 @@ export default function App() {
           onSelectClip={setSelectedClipId}
           onSeek={(t) => void handleSeek(t)}
           onAddClipClick={() => quickUploadRef.current?.click()}
+          onSmartAutoCut={() => void handleSmartAdAutoCut("balanced_ad")}
+          autocutBusy={autocutBusy}
           onDeleteClip={(id) =>
             setState((prev) => ({
               ...prev,

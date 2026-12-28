@@ -1,5 +1,75 @@
-import type { BassEqSettings, MusicSettings, VoiceSettings } from "../types";
-import { BUILT_IN_TRACKS, type MusicTrackMeta } from "../data/presets";
+import type { AutotuneSettings, BassEqSettings, MusicSettings, VoiceSettings } from "../types";
+import { BUILT_IN_TRACKS, VOICE_OPTIONS, type MusicTrackMeta } from "../data/presets";
+import { tuneVoiceBuffer } from "./voiceAutotune";
+
+function resolveVoiceGender(voice: VoiceSettings): "Female" | "Male" {
+  const autGender = voice.autotune?.gender;
+  if (autGender === "female") return "Female";
+  if (autGender === "male") return "Male";
+  if (voice.analysis?.detectedGender) return voice.analysis.detectedGender;
+  const meta = VOICE_OPTIONS.find((v) => v.id === voice.voiceId);
+  return meta?.gender ?? "Female";
+}
+
+function isExactVoiceMode(voice: VoiceSettings): boolean {
+  return Boolean(voice.exactPassthrough || voice.masterPreset === "exact_original");
+}
+
+function getAutotuneFilterValues(voice: VoiceSettings): {
+  hpfHz: number;
+  mudCutDb: number;
+  formantFreq: number;
+  formantGain: number;
+  deEssGain: number;
+  airGain: number;
+  exciterAmount: number;
+  reverbMix: number;
+  doubleMix: number;
+  compRatio: number;
+} {
+  if (isExactVoiceMode(voice)) {
+    return {
+      hpfHz: 10,
+      mudCutDb: 0,
+      formantFreq: 1800,
+      formantGain: 0,
+      deEssGain: 0,
+      airGain: 0,
+      exciterAmount: 0,
+      reverbMix: 0,
+      doubleMix: 0,
+      compRatio: 1.0,
+    };
+  }
+
+  const aut: AutotuneSettings | undefined = voice.autotune;
+  const gender = resolveVoiceGender(voice);
+  const strength = aut?.enabled ? aut.retuneStrength / 100 : 0;
+  const shift = aut?.enabled ? aut.formantShift : 0;
+  const baseFormant = gender === "Female" ? 2650 : 1250;
+  const formantFreq = Math.max(550, Math.min(4800, baseFormant + shift * 140));
+  const formantGain = aut?.enabled
+    ? shift * 0.8 + (gender === "Female" ? 2.2 : 1.8) * strength
+    : 0;
+
+  const deNoise = Math.max(0, Math.min(100, voice.deNoise ?? 45)) / 100;
+  const exciter = Math.max(0, Math.min(100, voice.exciter ?? 35)) / 100;
+  const reverb = Math.max(0, Math.min(100, voice.studioReverb ?? 14)) / 100;
+  const dbl = Math.max(0, Math.min(100, voice.vocalDouble ?? 18)) / 100;
+
+  return {
+    hpfHz: (gender === "Female" ? 115 : 78) + deNoise * 25,
+    mudCutDb: -3.2 * deNoise,
+    formantFreq,
+    formantGain,
+    deEssGain: -3.8 * Math.max(strength, deNoise * 0.55),
+    airGain: (gender === "Female" ? 3.5 : 2.2) * strength + exciter * 2.8,
+    exciterAmount: exciter * 32,
+    reverbMix: reverb * 0.34,
+    doubleMix: dbl * 0.36,
+    compRatio: aut?.enabled ? 3.5 + strength * 4.5 : 2.8,
+  };
+}
 
 function createWarmSaturationCurve(amount: number): Float32Array<ArrayBuffer> {
   const k = Math.max(0, amount) * 0.4;
@@ -13,13 +83,27 @@ function createWarmSaturationCurve(amount: number): Float32Array<ArrayBuffer> {
   return curve;
 }
 
+function createStudioRoomImpulse(ctx: BaseAudioContext, seconds = 0.42, decay = 3.2): AudioBuffer {
+  const len = Math.max(1024, Math.floor(ctx.sampleRate * seconds));
+  const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buf.getChannelData(ch);
+    for (let i = 0; i < len; i++) {
+      const env = Math.pow(1 - i / len, decay);
+      // Warm damped early reflection density
+      const white = Math.random() * 2 - 1;
+      data[i] = white * env * (i < 400 ? 0.55 : 0.28);
+    }
+  }
+  return buf;
+}
+
 function semitonesToRatio(semitones: number): number {
   return Math.pow(2, semitones / 12);
 }
 
 /**
  * Generates a rich, loopable stereo music track using OfflineAudioContext.
- * Includes punchy sub-bass, kick drum, crisp snare/clap, hi-hats, and lush chords.
  */
 export async function synthesizeMusicBuffer(
   track: MusicTrackMeta,
@@ -29,24 +113,21 @@ export async function synthesizeMusicBuffer(
   const safeDuration = Math.max(4, Math.min(90, durationSeconds));
   const ctx = new OfflineAudioContext(2, Math.ceil(safeDuration * sampleRate), sampleRate);
 
-  const stepDuration = 60 / track.bpm / 4; // 16th note
+  const stepDuration = 60 / track.bpm / 4;
   const barDuration = stepDuration * 16;
   const totalSteps = Math.ceil(safeDuration / stepDuration);
   const totalBars = Math.ceil(safeDuration / barDuration);
 
-  // Master bus inside synth
   const synthMaster = ctx.createGain();
   synthMaster.gain.value = 0.72;
   synthMaster.connect(ctx.destination);
 
-  // Reusable noise buffer for hats/snares
   const noiseBuffer = ctx.createBuffer(1, sampleRate * 0.4, sampleRate);
   const noiseData = noiseBuffer.getChannelData(0);
   for (let i = 0; i < noiseData.length; i++) {
     noiseData[i] = Math.random() * 2 - 1;
   }
 
-  // Lush pad chords per bar
   for (let bar = 0; bar < totalBars; bar++) {
     const t = bar * barDuration;
     if (t >= safeDuration) break;
@@ -76,13 +157,11 @@ export async function synthesizeMusicBuffer(
     });
   }
 
-  // Rhythmic percussion & sub-bass
   for (let step = 0; step < totalSteps; step++) {
     const t = step * stepDuration;
     if (t >= safeDuration) break;
     const p = step % 16;
 
-    // Kick
     if (track.kickPattern[p]) {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -98,7 +177,6 @@ export async function synthesizeMusicBuffer(
       osc.stop(t + 0.3);
     }
 
-    // Bass note
     const bassStep = track.bassPattern[p];
     if (p === 0 || bassStep !== 0) {
       const osc = ctx.createOscillator();
@@ -118,7 +196,6 @@ export async function synthesizeMusicBuffer(
       osc.stop(t + stepDuration * 5.2);
     }
 
-    // Snare / clap
     if (track.snarePattern[p]) {
       const noise = ctx.createBufferSource();
       noise.buffer = noiseBuffer;
@@ -136,7 +213,6 @@ export async function synthesizeMusicBuffer(
       noise.stop(t + 0.15);
     }
 
-    // Crisp hi-hat
     if (track.hatPattern[p]) {
       const noise = ctx.createBufferSource();
       noise.buffer = noiseBuffer;
@@ -163,9 +239,21 @@ export class StudioAudioEngine {
   private analyser: AnalyserNode | null = null;
   private musicBufferCache = new Map<string, AudioBuffer>();
   private voiceBufferCache = new Map<string, AudioBuffer>();
+  private tunedVoiceCache = new Map<string, AudioBuffer>();
 
   private musicSource: AudioBufferSourceNode | null = null;
   private voiceSource: AudioBufferSourceNode | null = null;
+
+  // Live voice session tracking for instant zero-gap real-time updates & snippet monitor
+  private voiceSessionActive = false;
+  private voiceAuditionOnly = false;
+  private voiceStartedCtxTime = 0;
+  private voiceStartBufferOffset = 0;
+  private voiceCurrentSpeed = 1.0;
+  private voiceCurrentPitchSt = 0;
+  private lastTunedKey = "";
+  private snippetStopTimer: ReturnType<typeof setTimeout> | null = null;
+  private auditionListeners = new Set<(active: boolean) => void>();
 
   // Live music nodes
   private musicGain: GainNode | null = null;
@@ -176,13 +264,35 @@ export class StudioAudioEngine {
   private shaper: WaveShaperNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
 
-  // Live voice nodes
-  private voiceGain: GainNode | null = null;
+  // Live broadcast voice mastering + FX nodes
+  private voiceHpf: BiquadFilterNode | null = null;
   private voiceWarmth: BiquadFilterNode | null = null;
+  private voiceMudCut: BiquadFilterNode | null = null;
+  private voiceFormant: BiquadFilterNode | null = null;
   private voicePresence: BiquadFilterNode | null = null;
+  private voiceDeEss: BiquadFilterNode | null = null;
+  private voiceExciter: WaveShaperNode | null = null;
+  private voiceAir: BiquadFilterNode | null = null;
+  private voiceComp: DynamicsCompressorNode | null = null;
+  private voiceReverbNode: ConvolverNode | null = null;
+  private voiceReverbGain: GainNode | null = null;
+  private voiceDoublerDelay: DelayNode | null = null;
+  private voiceDoublerGain: GainNode | null = null;
+  private voiceGain: GainNode | null = null;
 
   private masterGain: GainNode | null = null;
   private exportDestination: MediaStreamAudioDestinationNode | null = null;
+
+  public subscribeAuditionState(cb: (active: boolean) => void): () => void {
+    this.auditionListeners.add(cb);
+    return () => {
+      this.auditionListeners.delete(cb);
+    };
+  }
+
+  private notifyAuditionState(active: boolean): void {
+    this.auditionListeners.forEach((cb) => cb(active));
+  }
 
   private ensureContext(): AudioContext {
     if (!this.ctx) {
@@ -236,21 +346,85 @@ export class StudioAudioEngine {
       this.shaper.connect(this.musicGain);
       this.musicGain.connect(this.masterGain);
 
-      // Voice EQ chain
+      // 10-Stage Broadcast Voice Mastering + Autotune + Studio FX Chain
+      this.voiceHpf = this.ctx.createBiquadFilter();
+      this.voiceHpf.type = "highpass";
+      this.voiceHpf.frequency.value = 90;
+
       this.voiceWarmth = this.ctx.createBiquadFilter();
       this.voiceWarmth.type = "lowshelf";
       this.voiceWarmth.frequency.value = 210;
+
+      this.voiceMudCut = this.ctx.createBiquadFilter();
+      this.voiceMudCut.type = "peaking";
+      this.voiceMudCut.frequency.value = 380;
+      this.voiceMudCut.Q.value = 1.4;
+      this.voiceMudCut.gain.value = -1.5;
+
+      this.voiceFormant = this.ctx.createBiquadFilter();
+      this.voiceFormant.type = "peaking";
+      this.voiceFormant.frequency.value = 1800;
+      this.voiceFormant.Q.value = 1.4;
 
       this.voicePresence = this.ctx.createBiquadFilter();
       this.voicePresence.type = "peaking";
       this.voicePresence.frequency.value = 3200;
       this.voicePresence.Q.value = 1.2;
 
+      this.voiceDeEss = this.ctx.createBiquadFilter();
+      this.voiceDeEss.type = "peaking";
+      this.voiceDeEss.frequency.value = 6600;
+      this.voiceDeEss.Q.value = 3.0;
+
+      this.voiceExciter = this.ctx.createWaveShaper();
+      this.voiceExciter.curve = createWarmSaturationCurve(10);
+      this.voiceExciter.oversample = "2x";
+
+      this.voiceAir = this.ctx.createBiquadFilter();
+      this.voiceAir.type = "highshelf";
+      this.voiceAir.frequency.value = 9800;
+
+      this.voiceComp = this.ctx.createDynamicsCompressor();
+      this.voiceComp.threshold.value = -16;
+      this.voiceComp.knee.value = 12;
+      this.voiceComp.ratio.value = 4.5;
+      this.voiceComp.attack.value = 0.004;
+      this.voiceComp.release.value = 0.1;
+
       this.voiceGain = this.ctx.createGain();
       this.voiceGain.gain.value = 1.0;
 
-      this.voiceWarmth.connect(this.voicePresence);
-      this.voicePresence.connect(this.voiceGain);
+      // Parallel Studio Reverb + Stereo Doubler buses
+      this.voiceReverbNode = this.ctx.createConvolver();
+      this.voiceReverbNode.buffer = createStudioRoomImpulse(this.ctx, 0.42, 3.2);
+      this.voiceReverbGain = this.ctx.createGain();
+      this.voiceReverbGain.gain.value = 0.05;
+
+      this.voiceDoublerDelay = this.ctx.createDelay(0.05);
+      this.voiceDoublerDelay.delayTime.value = 0.014;
+      this.voiceDoublerGain = this.ctx.createGain();
+      this.voiceDoublerGain.gain.value = 0.06;
+
+      this.voiceHpf.connect(this.voiceWarmth);
+      this.voiceWarmth.connect(this.voiceMudCut);
+      this.voiceMudCut.connect(this.voiceFormant);
+      this.voiceFormant.connect(this.voicePresence);
+      this.voicePresence.connect(this.voiceDeEss);
+      this.voiceDeEss.connect(this.voiceExciter);
+      this.voiceExciter.connect(this.voiceAir);
+      this.voiceAir.connect(this.voiceComp);
+
+      // Dry path
+      this.voiceComp.connect(this.voiceGain);
+      // Parallel reverb path
+      this.voiceComp.connect(this.voiceReverbNode);
+      this.voiceReverbNode.connect(this.voiceReverbGain);
+      this.voiceReverbGain.connect(this.voiceGain);
+      // Parallel stereo-like doubler path
+      this.voiceComp.connect(this.voiceDoublerDelay);
+      this.voiceDoublerDelay.connect(this.voiceDoublerGain);
+      this.voiceDoublerGain.connect(this.voiceGain);
+
       this.voiceGain.connect(this.masterGain);
     }
 
@@ -285,15 +459,93 @@ export class StudioAudioEngine {
     this.compressor.ratio.setTargetAtTime(eq.compressorEnabled ? 4.5 : 1.0, now, 0.05);
   }
 
+  private getVoiceBufferKey(voice: VoiceSettings): string {
+    const aut = voice.autotune;
+    if (isExactVoiceMode(voice) || !aut?.enabled || aut.retuneStrength <= 0) {
+      return `raw:${voice.audioUrl || ""}`;
+    }
+    const gender = resolveVoiceGender(voice);
+    return `tuned:${voice.audioUrl || ""}:${gender}:${aut.scale}:${aut.retuneStrength}`;
+  }
+
+  private applyLiveVoiceNodes(voice: VoiceSettings): void {
+    if (!this.ctx || !this.voiceGain || !this.voiceWarmth || !this.voicePresence) return;
+    const now = this.ctx.currentTime;
+    const exact = isExactVoiceMode(voice);
+    this.voiceGain.gain.setTargetAtTime(voice.enabled ? voice.volume : 0, now, 0.025);
+    this.voiceWarmth.gain.setTargetAtTime(exact ? 0 : voice.warmth, now, 0.025);
+    this.voicePresence.gain.setTargetAtTime(exact ? 0 : voice.presence, now, 0.025);
+
+    const tun = getAutotuneFilterValues(voice);
+    this.voiceHpf?.frequency.setTargetAtTime(tun.hpfHz, now, 0.025);
+    this.voiceMudCut?.gain.setTargetAtTime(tun.mudCutDb, now, 0.025);
+    this.voiceFormant?.frequency.setTargetAtTime(tun.formantFreq, now, 0.025);
+    this.voiceFormant?.gain.setTargetAtTime(tun.formantGain, now, 0.025);
+    this.voiceDeEss?.gain.setTargetAtTime(tun.deEssGain, now, 0.025);
+    this.voiceAir?.gain.setTargetAtTime(tun.airGain, now, 0.025);
+    if (this.voiceExciter) {
+      this.voiceExciter.curve = createWarmSaturationCurve(tun.exciterAmount);
+    }
+    this.voiceReverbGain?.gain.setTargetAtTime(tun.reverbMix, now, 0.03);
+    this.voiceDoublerGain?.gain.setTargetAtTime(tun.doubleMix, now, 0.03);
+    this.voiceComp?.ratio.setTargetAtTime(tun.compRatio, now, 0.03);
+
+    // REAL-TIME Speed & Pitch update directly on playing AudioBufferSourceNode!
+    if (this.voiceSource) {
+      this.voiceSource.playbackRate.setTargetAtTime(voice.speed, now, 0.018);
+      this.voiceSource.detune.setTargetAtTime(voice.pitchSemitones * 100, now, 0.018);
+      this.voiceCurrentSpeed = voice.speed;
+      this.voiceCurrentPitchSt = voice.pitchSemitones;
+    }
+  }
+
   public updateMixVolumes(music: MusicSettings, voice: VoiceSettings, isVoiceSpeaking: boolean): void {
-    if (!this.ctx || !this.musicGain || !this.voiceGain || !this.voiceWarmth || !this.voicePresence) return;
+    if (!this.ctx || !this.musicGain) return;
     const now = this.ctx.currentTime;
     const duckFactor = music.autoDuck && isVoiceSpeaking && voice.enabled && Boolean(voice.audioUrl) ? 0.36 : 1.0;
     const targetMusic = music.enabled && music.trackId !== "none" ? music.volume * duckFactor : 0;
     this.musicGain.gain.setTargetAtTime(targetMusic, now, 0.08);
-    this.voiceGain.gain.setTargetAtTime(voice.enabled ? voice.volume : 0, now, 0.04);
-    this.voiceWarmth.gain.setTargetAtTime(voice.warmth, now, 0.04);
-    this.voicePresence.gain.setTargetAtTime(voice.presence, now, 0.04);
+
+    this.applyLiveVoiceNodes(voice);
+
+    // Hot-swap autotune buffer mid-playback if user changed scale/gender/strength live!
+    const nextKey = this.getVoiceBufferKey(voice);
+    if (this.voiceSessionActive && voice.enabled && voice.audioUrl && nextKey !== this.lastTunedKey) {
+      void this.hotSwapVoiceBuffer(voice);
+    }
+  }
+
+  private async hotSwapVoiceBuffer(voice: VoiceSettings): Promise<void> {
+    if (!this.ctx || !this.voiceSessionActive || !voice.audioUrl) return;
+    const ctx = this.ctx;
+    const nextKey = this.getVoiceBufferKey(voice);
+    if (nextKey === this.lastTunedKey) return;
+
+    const elapsedReal = Math.max(0, ctx.currentTime - this.voiceStartedCtxTime);
+    const rate = this.voiceCurrentSpeed * Math.pow(2, this.voiceCurrentPitchSt / 12);
+    const estOffset = this.voiceStartBufferOffset + elapsedReal * rate;
+
+    const vBuf = await this.getVoiceBuffer(voice);
+    const voiceEntryNode = this.voiceHpf ?? this.voiceWarmth;
+    if (!vBuf || !voiceEntryNode || !this.voiceSessionActive) return;
+
+    const safeOffset = estOffset % Math.max(0.1, vBuf.duration);
+    this.stopVoiceSourceNodeOnly();
+
+    const src = ctx.createBufferSource();
+    src.buffer = vBuf;
+    src.loop = this.voiceAuditionOnly;
+    src.playbackRate.value = voice.speed;
+    src.detune.value = voice.pitchSemitones * 100;
+    src.connect(voiceEntryNode);
+    src.start(ctx.currentTime, safeOffset);
+
+    this.voiceSource = src;
+    this.voiceStartedCtxTime = ctx.currentTime;
+    this.voiceStartBufferOffset = safeOffset;
+    this.voiceCurrentSpeed = voice.speed;
+    this.voiceCurrentPitchSt = voice.pitchSemitones;
+    this.lastTunedKey = nextKey;
   }
 
   public async getMusicBuffer(music: MusicSettings, targetDuration: number): Promise<AudioBuffer | null> {
@@ -322,14 +574,31 @@ export class StudioAudioEngine {
 
   public async getVoiceBuffer(voice: VoiceSettings): Promise<AudioBuffer | null> {
     if (!voice.audioUrl) return null;
-    const cached = this.voiceBufferCache.get(voice.audioUrl);
-    if (cached) return cached;
     const ctx = this.ensureContext();
-    const resp = await fetch(voice.audioUrl);
-    const arr = await resp.arrayBuffer();
-    const decoded = await ctx.decodeAudioData(arr);
-    this.voiceBufferCache.set(voice.audioUrl, decoded);
-    return decoded;
+    let raw = this.voiceBufferCache.get(voice.audioUrl);
+    if (!raw) {
+      const resp = await fetch(voice.audioUrl);
+      const arr = await resp.arrayBuffer();
+      raw = await ctx.decodeAudioData(arr);
+      this.voiceBufferCache.set(voice.audioUrl, raw);
+    }
+
+    const aut = voice.autotune;
+    if (!isExactVoiceMode(voice) && aut?.enabled && aut.retuneStrength > 0) {
+      const gender = resolveVoiceGender(voice);
+      const tunedKey = `${voice.audioUrl}:${gender}:${aut.scale}:${aut.retuneStrength}`;
+      const cachedTuned = this.tunedVoiceCache.get(tunedKey);
+      if (cachedTuned) return cachedTuned;
+      const tuned = tuneVoiceBuffer(ctx, raw, aut, gender);
+      if (this.tunedVoiceCache.size > 16) {
+        const firstKey = this.tunedVoiceCache.keys().next().value;
+        if (firstKey) this.tunedVoiceCache.delete(firstKey);
+      }
+      this.tunedVoiceCache.set(tunedKey, tuned);
+      return tuned;
+    }
+
+    return raw;
   }
 
   public async startPlayback(
@@ -346,7 +615,6 @@ export class StudioAudioEngine {
 
     const now = ctx.currentTime;
 
-    // Start music
     const mBuf = await this.getMusicBuffer(music, totalDuration);
     if (mBuf && this.subFilter && music.enabled && music.trackId !== "none") {
       const src = ctx.createBufferSource();
@@ -358,52 +626,103 @@ export class StudioAudioEngine {
       this.musicSource = src;
     }
 
-    // Start voice-over with pitch (detune) & speed tuning
     if (voice.enabled && voice.audioUrl) {
       const vBuf = await this.getVoiceBuffer(voice);
-      if (vBuf && this.voiceWarmth) {
+      const voiceEntryNode = this.voiceHpf ?? this.voiceWarmth;
+      if (vBuf && voiceEntryNode) {
         const src = ctx.createBufferSource();
         src.buffer = vBuf;
         src.playbackRate.value = voice.speed;
         src.detune.value = voice.pitchSemitones * 100;
-        src.connect(this.voiceWarmth);
+        src.connect(voiceEntryNode);
 
         const effectiveDuration = vBuf.duration / (voice.speed * Math.pow(2, voice.pitchSemitones / 12));
         const relStart = startTime - voice.startOffset;
+        const bufferOffset = relStart < 0 ? 0 : Math.min(vBuf.duration - 0.01, relStart * voice.speed * Math.pow(2, voice.pitchSemitones / 12));
+
         if (relStart < 0) {
           src.start(now + Math.abs(relStart), 0);
           this.voiceSource = src;
+          this.voiceSessionActive = true;
+          this.voiceAuditionOnly = false;
+          this.voiceStartedCtxTime = now + Math.abs(relStart);
+          this.voiceStartBufferOffset = 0;
+          this.lastTunedKey = this.getVoiceBufferKey(voice);
         } else if (relStart < effectiveDuration) {
-          const bufferOffset = Math.min(vBuf.duration - 0.01, relStart * voice.speed * Math.pow(2, voice.pitchSemitones / 12));
           src.start(now, Math.max(0, bufferOffset));
           this.voiceSource = src;
+          this.voiceSessionActive = true;
+          this.voiceAuditionOnly = false;
+          this.voiceStartedCtxTime = now;
+          this.voiceStartBufferOffset = Math.max(0, bufferOffset);
+          this.lastTunedKey = this.getVoiceBufferKey(voice);
         }
+        this.voiceCurrentSpeed = voice.speed;
+        this.voiceCurrentPitchSt = voice.pitchSemitones;
       }
     }
   }
 
-  public async previewVoiceOnly(voice: VoiceSettings): Promise<void> {
-    this.stopVoiceOnly();
+  /**
+   * Starts a continuous real-time looped audition monitor for tweaking Voice, Autotune, Reverb, EQ & Speed live.
+   */
+  public async startRealtimeVoiceAudition(voice: VoiceSettings, autoStopAfterMs?: number): Promise<void> {
     if (!voice.audioUrl) return;
+    if (this.snippetStopTimer) {
+      clearTimeout(this.snippetStopTimer);
+      this.snippetStopTimer = null;
+    }
+
+    // If already running in audition mode, just update DSP in real time & refresh optional auto-stop timer
+    if (this.voiceSessionActive && this.voiceAuditionOnly && this.voiceSource) {
+      this.applyLiveVoiceNodes(voice);
+      const nextKey = this.getVoiceBufferKey(voice);
+      if (nextKey !== this.lastTunedKey) {
+        await this.hotSwapVoiceBuffer(voice);
+      }
+      if (autoStopAfterMs) {
+        this.snippetStopTimer = setTimeout(() => this.stopVoiceOnly(), autoStopAfterMs);
+      }
+      return;
+    }
+
+    this.stopVoiceOnly();
     const ctx = this.ensureContext();
     const vBuf = await this.getVoiceBuffer(voice);
-    if (!vBuf || !this.voiceWarmth || !this.voiceGain || !this.voicePresence) return;
+    const voiceEntryNode = this.voiceHpf ?? this.voiceWarmth;
+    if (!vBuf || !voiceEntryNode) return;
 
+    this.applyLiveVoiceNodes(voice);
     const now = ctx.currentTime;
-    this.voiceWarmth.gain.setTargetAtTime(voice.warmth, now, 0.02);
-    this.voicePresence.gain.setTargetAtTime(voice.presence, now, 0.02);
-    this.voiceGain.gain.setTargetAtTime(voice.volume, now, 0.02);
 
     const src = ctx.createBufferSource();
     src.buffer = vBuf;
+    src.loop = true;
     src.playbackRate.value = voice.speed;
     src.detune.value = voice.pitchSemitones * 100;
-    src.connect(this.voiceWarmth);
+    src.connect(voiceEntryNode);
     src.start(now, 0);
+
     this.voiceSource = src;
+    this.voiceSessionActive = true;
+    this.voiceAuditionOnly = true;
+    this.voiceStartedCtxTime = now;
+    this.voiceStartBufferOffset = 0;
+    this.voiceCurrentSpeed = voice.speed;
+    this.voiceCurrentPitchSt = voice.pitchSemitones;
+    this.lastTunedKey = this.getVoiceBufferKey(voice);
+    this.notifyAuditionState(true);
+
+    if (autoStopAfterMs) {
+      this.snippetStopTimer = setTimeout(() => this.stopVoiceOnly(), autoStopAfterMs);
+    }
   }
 
-  public stopVoiceOnly(): void {
+  public async previewVoiceOnly(voice: VoiceSettings): Promise<void> {
+    await this.startRealtimeVoiceAudition(voice);
+  }
+
+  private stopVoiceSourceNodeOnly(): void {
     if (this.voiceSource) {
       try {
         this.voiceSource.stop();
@@ -413,6 +732,17 @@ export class StudioAudioEngine {
       }
       this.voiceSource = null;
     }
+  }
+
+  public stopVoiceOnly(): void {
+    if (this.snippetStopTimer) {
+      clearTimeout(this.snippetStopTimer);
+      this.snippetStopTimer = null;
+    }
+    this.stopVoiceSourceNodeOnly();
+    this.voiceSessionActive = false;
+    this.voiceAuditionOnly = false;
+    this.notifyAuditionState(false);
   }
 
   public stop(): void {
@@ -496,19 +826,44 @@ export class StudioAudioEngine {
       }
     }
 
-    // Voice branch
+    // Broadcast Voice Mastering + Autotune + Studio FX branch (or exact passthrough when exact_original)
     if (voice.enabled && voice.audioUrl) {
       const vBuf = await this.getVoiceBuffer(voice);
       if (vBuf) {
+        const exact = isExactVoiceMode(voice);
+        const tun = getAutotuneFilterValues(voice);
         const vSrc = offline.createBufferSource();
         vSrc.buffer = vBuf;
         vSrc.playbackRate.value = voice.speed;
         vSrc.detune.value = voice.pitchSemitones * 100;
 
+        if (exact) {
+          const vGain = offline.createGain();
+          vGain.gain.value = voice.volume;
+          vSrc.connect(vGain);
+          vGain.connect(master);
+          vSrc.start(Math.max(0, voice.startOffset));
+        } else {
+        const hpf = offline.createBiquadFilter();
+        hpf.type = "highpass";
+        hpf.frequency.value = tun.hpfHz;
+
         const warm = offline.createBiquadFilter();
         warm.type = "lowshelf";
         warm.frequency.value = 210;
         warm.gain.value = voice.warmth;
+
+        const mudCut = offline.createBiquadFilter();
+        mudCut.type = "peaking";
+        mudCut.frequency.value = 380;
+        mudCut.Q.value = 1.4;
+        mudCut.gain.value = tun.mudCutDb;
+
+        const formant = offline.createBiquadFilter();
+        formant.type = "peaking";
+        formant.frequency.value = tun.formantFreq;
+        formant.Q.value = 1.4;
+        formant.gain.value = tun.formantGain;
 
         const pres = offline.createBiquadFilter();
         pres.type = "peaking";
@@ -516,14 +871,58 @@ export class StudioAudioEngine {
         pres.Q.value = 1.2;
         pres.gain.value = voice.presence;
 
+        const deEss = offline.createBiquadFilter();
+        deEss.type = "peaking";
+        deEss.frequency.value = 6600;
+        deEss.Q.value = 3.0;
+        deEss.gain.value = tun.deEssGain;
+
+        const exc = offline.createWaveShaper();
+        exc.curve = createWarmSaturationCurve(tun.exciterAmount);
+
+        const air = offline.createBiquadFilter();
+        air.type = "highshelf";
+        air.frequency.value = 9800;
+        air.gain.value = tun.airGain;
+
+        const vComp = offline.createDynamicsCompressor();
+        vComp.threshold.value = -16;
+        vComp.ratio.value = tun.compRatio;
+
         const vGain = offline.createGain();
         vGain.gain.value = voice.volume;
 
-        vSrc.connect(warm);
-        warm.connect(pres);
-        pres.connect(vGain);
+        const revNode = offline.createConvolver();
+        revNode.buffer = createStudioRoomImpulse(offline, 0.42, 3.2);
+        const revGain = offline.createGain();
+        revGain.gain.value = tun.reverbMix;
+
+        const dblDelay = offline.createDelay(0.05);
+        dblDelay.delayTime.value = 0.014;
+        const dblGain = offline.createGain();
+        dblGain.gain.value = tun.doubleMix;
+
+        vSrc.connect(hpf);
+        hpf.connect(warm);
+        warm.connect(mudCut);
+        mudCut.connect(formant);
+        formant.connect(pres);
+        pres.connect(deEss);
+        deEss.connect(exc);
+        exc.connect(air);
+        air.connect(vComp);
+
+        vComp.connect(vGain);
+        vComp.connect(revNode);
+        revNode.connect(revGain);
+        revGain.connect(vGain);
+        vComp.connect(dblDelay);
+        dblDelay.connect(dblGain);
+        dblGain.connect(vGain);
+
         vGain.connect(master);
         vSrc.start(Math.max(0, voice.startOffset));
+        }
       }
     }
 
@@ -550,7 +949,7 @@ export function audioBufferToWavBlob(buffer: AudioBuffer): Blob {
   writeStr(8, "WAVE");
   writeStr(12, "fmt ");
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
+  view.setUint16(20, 1, true);
   view.setUint16(22, numChannels, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * numChannels * 2, true);
