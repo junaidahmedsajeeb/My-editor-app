@@ -396,35 +396,24 @@ const SERVER_IP = "103.112.206.142";
 const INSTALL_STEPS = [
   {
     title: "One-command install from your GitHub repo (zero API key needed)",
-    cmd: `# Replace YOUR_USERNAME/YOUR_REPO with your synced GitHub repository link
-REPO_URL="https://github.com/YOUR_USERNAME/YOUR_REPO.git" \\
-  bash <(curl -fsSL https://raw.githubusercontent.com/YOUR_USERNAME/YOUR_REPO/main/install-ubuntu.sh)`,
+    cmd: `REPO_URL="https://github.com/junaidahmedsajeeb/My-editor-app.git" \\
+  bash <(curl -fsSL https://raw.githubusercontent.com/junaidahmedsajeeb/My-editor-app/main/install-ubuntu.sh)`,
   },
   {
-    title: "Or upgrade your already-prepared server manually (Node 20 + Free Bangla TTS + PM2)",
-    cmd: `# 1. Remove old Ubuntu Node 10 & install Node 20 LTS + PM2 + FREE edge-tts (Bangladeshi Bangla voices)
+    title: "Manual upgrade on Ubuntu 20.04 (Node 20 + Free Bangla TTS + FFmpeg MP4 + PM2)",
+    cmd: `# 1. Upgrade Node 20 LTS, Bangla fonts, FFmpeg & standalone edge-tts
 sudo apt remove -y nodejs npm libnode64 nodejs-doc libnode-dev
-sudo apt install -y python3 python3-pip fonts-noto-core fonts-beng
+sudo apt install -y ffmpeg fonts-noto-core fonts-beng
 curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-sudo apt install -y nodejs
-sudo npm install -g pm2
-sudo pip3 install --upgrade edge-tts
+sudo apt install -y nodejs && sudo npm install -g pm2
+curl -LsSf https://astral.sh/uv/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
+uv tool install --force --python 3.11 edge-tts && sudo ln -sf "$HOME/.local/bin/edge-tts" /usr/local/bin/edge-tts
 
-# 2. Clone your GitHub repo into /var/www/cutframe-studio
-rm -f /var/www/cutframe-studio/package-lock.json
-git clone --depth 1 https://github.com/YOUR_USERNAME/YOUR_REPO.git /tmp/cutframe
-cp -rf /tmp/cutframe/. /var/www/cutframe-studio/ && rm -rf /tmp/cutframe
-
-# 3. Build safely within 2 GB RAM (8 vCPU tuned) & start (NO Gemini API key required!)
+# 2. Build safely within 2 GB RAM & start PM2
 cd /var/www/cutframe-studio
 export NODE_OPTIONS="--max-old-space-size=1280"
-export UV_THREADPOOL_SIZE=8
-npm install --no-audit --no-fund
-npm run build
-pm2 delete cutframe-studio 2>/dev/null || true
-pm2 start /var/www/cutframe-studio/ecosystem.config.cjs
-pm2 save && pm2 startup
-pm2 status`,
+npm install --include=dev --legacy-peer-deps --no-audit --no-fund && npm run build
+pm2 restart cutframe-studio || pm2 start ecosystem.config.cjs`,
   },
 ];
 

@@ -33,9 +33,17 @@ if ! node -v 2>/dev/null | grep -q '^v20'; then
 fi
 
 sudo npm install -g pm2
-sudo pip3 install --upgrade edge-tts
 
-echo "Node: $(node -v) | NPM: $(npm -v) | PM2: $(pm2 -v) | edge-tts: $(command -v edge-tts)"
+if ! command -v uv >/dev/null 2>&1; then
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+fi
+export PATH="$HOME/.local/bin:/root/.local/bin:$PATH"
+uv tool install --force --python 3.11 edge-tts || sudo pip3 install --upgrade "edge-tts==7.3.1" || true
+if [ -x "$HOME/.local/bin/edge-tts" ]; then
+  sudo ln -sf "$HOME/.local/bin/edge-tts" /usr/local/bin/edge-tts
+fi
+
+echo "Node: $(node -v) | NPM: $(npm -v) | PM2: $(pm2 -v) | edge-tts: $(command -v edge-tts || echo missing)"
 
 echo "==> [3/6] Fetching Cutframe Studio source into ${APP_DIR}..."
 sudo mkdir -p "$APP_DIR"
@@ -55,7 +63,7 @@ echo "==> [4/6] Installing dependencies & building safely within 2 GB RAM (8 vCP
 cd "$APP_DIR"
 export NODE_OPTIONS="--max-old-space-size=1280"
 export UV_THREADPOOL_SIZE=8
-npm install --no-audit --no-fund
+npm install --include=dev --legacy-peer-deps --no-audit --no-fund
 npm run build
 
 if [ ! -f "$APP_DIR/.env" ]; then
@@ -68,10 +76,11 @@ APP_URL="http://${SERVER_IP}"
 EOF
 fi
 
-cat << 'EOF' > "$APP_DIR/ecosystem.config.cjs"
+cat << EOF > "$APP_DIR/ecosystem.config.cjs"
 module.exports = {
   apps: [{
     name: "cutframe-studio",
+    cwd: "${APP_DIR}",
     script: "server.js",
     instances: 1,
     exec_mode: "fork",

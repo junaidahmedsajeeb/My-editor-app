@@ -11,6 +11,9 @@ import {
   Download,
   Save,
   RefreshCw,
+  Mic,
+  Sparkles,
+  X,
 } from "lucide-react";
 import type {
   ActivePanel,
@@ -21,16 +24,19 @@ import type {
   EditorState,
   FilterPresetId,
   FilterSettings,
+  LiveSceneMode,
   LogoPosition,
   MusicTrackId,
   SubtitleCue,
   TransitionType,
 } from "../types";
 import {
+  BANGLA_CATEGORY_TEMPLATES,
   BASS_EQ_PRESETS,
   BUILT_IN_TRACKS,
   FILTER_PRESETS,
   FONT_OPTIONS,
+  LIVE_SCENE_MODES,
   SUBTITLE_STYLES,
   TRANSITIONS,
   VOICE_OPTIONS,
@@ -52,6 +58,8 @@ interface LeftToolPanelsProps {
   onUploadLogo: (file: File) => void;
   onUploadCustomMusic: (file: File) => void;
   onUploadCustomVoice: (file: File) => void;
+  onAnalyzeVoiceSample: (file: File, applyDirectRecording: boolean) => Promise<void>;
+  voiceAnalyzing: boolean;
   onUpdateClip: (id: string, patch: Partial<ClipItem>) => void;
   onMoveClip: (id: string, dir: -1 | 1) => void;
   onDeleteClip: (id: string) => void;
@@ -74,6 +82,7 @@ interface LeftToolPanelsProps {
   onLoadBrandKit: (kit: BrandKit) => void;
   onDeleteBrandKit: (id: string) => void;
   onLoadBanglaTemplate: () => void;
+  onLoadCategoryPreset: (categoryId: string) => void;
 }
 
 function SliderField({
@@ -117,14 +126,45 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
   const [audioTab, setAudioTab] = useState<"voice" | "music">("voice");
   const [customFilterName, setCustomFilterName] = useState("");
   const [previewingVoice, setPreviewingVoice] = useState(false);
+  const [recordingSample, setRecordingSample] = useState(false);
 
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const musicInputRef = useRef<HTMLInputElement | null>(null);
   const voiceInputRef = useRef<HTMLInputElement | null>(null);
+  const voiceSampleInputRef = useRef<HTMLInputElement | null>(null);
+  const productOverlayInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
 
   const selectedClip = state.clips.find((c) => c.id === props.selectedClipId) ?? state.clips[0];
+
+  const handleToggleMicRecord = async () => {
+    if (recordingSample && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecordingSample(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chunks: Blob[] = [];
+      const rec = new MediaRecorder(stream);
+      rec.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        const file = new File([blob], "my-voice-sample.webm", { type: blob.type });
+        void props.onAnalyzeVoiceSample(file, false);
+      };
+      mediaRecorderRef.current = rec;
+      rec.start();
+      setRecordingSample(true);
+    } catch {
+      // ignore permission denial silently
+    }
+  };
 
   const handleVoicePreview = async () => {
     if (previewingVoice) {
@@ -280,6 +320,23 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
           </div>
         </div>
 
+        {/* Bangladeshi Live Scene Niche Presets */}
+        <div className="space-y-1.5">
+          <div className="text-[11px] text-[#8E95A2]">Quick Live Video Scenes (বাংলা)</div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {BANGLA_CATEGORY_TEMPLATES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => props.onLoadCategoryPreset(cat.id)}
+                className="px-2 py-1.5 rounded-md bg-white/4 hover:bg-[#FF5C35]/15 border border-white/10 hover:border-[#FF5C35]/60 text-[10px] font-medium text-[#E5E7EB] text-center leading-tight transition-colors"
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Selected Clip Inspector */}
         {selectedClip && (
           <div className="pt-4 border-t border-white/8 space-y-3.5">
@@ -294,7 +351,71 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
               onChange={(val) => props.onUpdateClip(selectedClip.id, { duration: val })}
             />
             <div className="space-y-1.5">
-              <label className="text-xs text-[#CBD1DB] block">Camera Motion</label>
+              <label className="text-xs text-[#CBD1DB] block">Image-to-Live-Video Scene Mode</label>
+              <select
+                value={selectedClip.liveMode ?? "none"}
+                onChange={(e) =>
+                  props.onUpdateClip(selectedClip.id, {
+                    liveMode: e.target.value as LiveSceneMode,
+                  })
+                }
+                className="w-full px-2.5 py-1.5 rounded-md bg-[#0C0D10] border border-white/12 text-xs text-white"
+              >
+                {LIVE_SCENE_MODES.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.banglaName})
+                  </option>
+                ))}
+              </select>
+              <div className="text-[10px] text-[#8E95A2] leading-snug">
+                {LIVE_SCENE_MODES.find((m) => m.id === (selectedClip.liveMode ?? "none"))?.desc}
+              </div>
+            </div>
+
+            {/* Dual-layer Subject + Product Photo Overlay */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-[#CBD1DB]">Pair Product Photo (Baby / Model Duo)</span>
+                {selectedClip.productOverlaySrc && (
+                  <button
+                    type="button"
+                    onClick={() => props.onUpdateClip(selectedClip.id, { productOverlaySrc: null })}
+                    className="text-[10px] text-[#FCA5A5] hover:text-white flex items-center gap-0.5"
+                  >
+                    <X className="w-3 h-3" /> Remove
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => productOverlayInputRef.current?.click()}
+                className="w-full py-1.5 px-2.5 rounded-md bg-white/5 hover:bg-white/10 border border-dashed border-white/15 text-[11px] text-[#D1D5DB] flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <Upload className="w-3 h-3 text-[#FF8A6B]" />
+                {selectedClip.productOverlaySrc ? "Replace Paired Product Image" : "Attach Product Image to Animate Together"}
+              </button>
+              <input
+                ref={productOverlayInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  const url = URL.createObjectURL(f);
+                  props.onUpdateClip(selectedClip.id, {
+                    productOverlaySrc: url,
+                    liveMode:
+                      selectedClip.liveMode && selectedClip.liveMode !== "none"
+                        ? selectedClip.liveMode
+                        : "woman_model",
+                  });
+                }}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs text-[#CBD1DB] block">Base Camera Motion</label>
               <select
                 value={selectedClip.motion}
                 onChange={(e) =>
@@ -311,6 +432,16 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
                 <option value="static">Locked Static</option>
               </select>
             </div>
+
+            <label className="flex items-center justify-between text-xs text-[#CBD1DB] pt-1 cursor-pointer">
+              <span>Sync Clip Animation to Voice</span>
+              <input
+                type="checkbox"
+                checked={selectedClip.voiceReactive !== false}
+                onChange={(e) => props.onUpdateClip(selectedClip.id, { voiceReactive: e.target.checked })}
+                className="accent-[#FF5C35]"
+              />
+            </label>
           </div>
         )}
       </div>
@@ -573,10 +704,98 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
               Load Bangladeshi Bangla Reel Preset (বাংলা)
             </button>
 
+            {/* My Own Voice Style Auto-Detector */}
+            <div className="p-3 rounded-lg bg-[#0C0D10] border border-white/10 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#FF8A6B]" />
+                  My Voice Style Auto-Match
+                </span>
+                <span className="text-[10px] text-[#8E95A2]">Free DSP</span>
+              </div>
+              <p className="text-[10px] text-[#8E95A2] leading-snug">
+                Upload or record a 5s voice example. Cutframe detects your pitch, warmth &amp; pace automatically and syncs video motion.
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={props.voiceAnalyzing}
+                  onClick={() => voiceSampleInputRef.current?.click()}
+                  className="py-1.5 px-2 rounded-md bg-white/8 hover:bg-white/14 text-[11px] font-medium text-white flex items-center justify-center gap-1 transition-colors"
+                >
+                  {props.voiceAnalyzing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
+                  Upload Sample
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleToggleMicRecord()}
+                  className={`py-1.5 px-2 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 transition-colors ${
+                    recordingSample
+                      ? "bg-[#FF5C35] text-white"
+                      : "bg-white/8 hover:bg-white/14 text-white"
+                  }`}
+                >
+                  <Mic className="w-3 h-3" />
+                  {recordingSample ? "Stop Rec" : "Record Mic"}
+                </button>
+                <input
+                  ref={voiceSampleInputRef}
+                  type="file"
+                  accept="audio/*"
+                  className="hidden"
+                  onChange={(e) => e.target.files?.[0] && void props.onAnalyzeVoiceSample(e.target.files[0], false)}
+                />
+              </div>
+
+              {state.voice.analysis && (
+                <div className="pt-2 border-t border-white/8 space-y-1.5 text-[10px]">
+                  <div className="text-[#FFD3C6] font-medium truncate">
+                    Detected: {state.voice.analysis.detectedToneStyle}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 text-[#A3AAB7] font-mono tabular-nums">
+                    <div>F0: {state.voice.analysis.fundamentalHz}Hz</div>
+                    <div>Warm: {state.voice.analysis.warmthScore}%</div>
+                    <div>Clarity: {state.voice.analysis.clarityScore}%</div>
+                  </div>
+                  {state.voice.sampleAudioUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const segs = state.voice.analysis?.speechSegments ?? [];
+                        const coverDur = state.brandKit.coverEnabled ? state.brandKit.coverDuration : 0;
+                        const updatedSubs =
+                          segs.length > 0 && state.subtitles.length > 0
+                            ? state.subtitles.map((cue, i) => {
+                                const seg = segs[i];
+                                if (!seg) return cue;
+                                return {
+                                  ...cue,
+                                  start: Number((coverDur + seg.start).toFixed(2)),
+                                  end: Number((coverDur + seg.end).toFixed(2)),
+                                };
+                              })
+                            : state.subtitles;
+                        props.onUpdateSubtitles(updatedSubs);
+                        props.onUpdateVoice({
+                          audioUrl: state.voice.sampleAudioUrl!,
+                          audioBase64: null,
+                          enabled: true,
+                          syncVideoToVoice: true,
+                        });
+                      }}
+                      className="w-full py-1.5 px-2 rounded bg-[#FF5C35]/20 hover:bg-[#FF5C35]/30 border border-[#FF5C35]/40 text-[10px] font-medium text-white transition-colors"
+                    >
+                      Use My Recording &amp; Auto-Sync Subtitles
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Male / Female Free Neural Voices (Bangladeshi Bangla + English) */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[#CBD1DB] font-medium">Voice Model (Free Self-Hosted)</span>
+                <span className="text-[#CBD1DB] font-medium">Bangladeshi &amp; Global Voices</span>
                 <label className="flex items-center gap-1.5 text-[11px] text-[#8E95A2] cursor-pointer">
                   <input
                     type="checkbox"
@@ -587,7 +806,7 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
                   On
                 </label>
               </div>
-              <div className="space-y-1.5 max-h-[210px] overflow-y-auto studio-scroll pr-0.5">
+              <div className="space-y-1.5 max-h-[220px] overflow-y-auto studio-scroll pr-0.5">
                 {VOICE_OPTIONS.filter((v) => v.engine === "free_local").map((v) => {
                   const active = state.voice.voiceId === v.id;
                   return (
@@ -599,6 +818,10 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
                           voiceId: v.id,
                           engine: "free_local",
                           language: v.id.startsWith("bn-") ? "bn-BD" : "en-US",
+                          pitchSemitones: v.defaultPitchSt,
+                          speed: Number((1 + v.defaultRatePct / 100).toFixed(2)),
+                          warmth: v.defaultWarmth,
+                          presence: v.defaultPresence,
                         })
                       }
                       className={`w-full px-3 py-2 rounded-lg border text-left transition-colors flex items-center justify-between gap-2 ${
@@ -611,7 +834,7 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
                         <div className="text-xs font-semibold truncate">
                           {v.name} <span className="font-normal text-[#8E95A2]">· {v.gender}</span>
                         </div>
-                        <div className="text-[10px] text-[#8E95A2] truncate">{v.region} · No API key</div>
+                        <div className="text-[10px] text-[#8E95A2] truncate">{v.profile}</div>
                       </div>
                     </button>
                   );
@@ -794,6 +1017,15 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
                 step={0.1}
                 onChange={(startOffset) => props.onUpdateVoice({ startOffset })}
               />
+              <label className="flex items-center justify-between text-xs text-[#CBD1DB] pt-1 cursor-pointer">
+                <span>Sync Live Video Motion to Voice</span>
+                <input
+                  type="checkbox"
+                  checked={state.voice.syncVideoToVoice !== false}
+                  onChange={(e) => props.onUpdateVoice({ syncVideoToVoice: e.target.checked })}
+                  className="accent-[#FF5C35]"
+                />
+              </label>
             </div>
           </div>
         ) : (

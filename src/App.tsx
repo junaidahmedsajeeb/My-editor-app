@@ -32,6 +32,7 @@ import type {
 } from "./types";
 import {
   ASPECT_RATIO_DIMENSIONS,
+  BANGLA_CATEGORY_TEMPLATES,
   BANGLA_SAMPLE_TEMPLATE,
   BUILT_IN_TRACKS,
   DEFAULT_BRAND_KIT,
@@ -42,6 +43,7 @@ import {
 } from "./data/presets";
 import { drawFrame, getTotalDuration, type LoadedMedia, type RenderAssets } from "./engine/renderCanvas";
 import { audioEngine } from "./engine/audioEngine";
+import { analyzeVoiceSample, extractAudioEnvelope } from "./engine/voiceAnalyzer";
 import { formatTimecode } from "./utils/exportUtils";
 import { LeftToolPanels } from "./components/LeftToolPanels";
 import { Timeline } from "./components/Timeline";
@@ -94,6 +96,11 @@ export default function App() {
         "Meet the radiance drop everyone is talking about. Cold-pressed botanical lipids for instant glass glow. Crafted in small batches, wrapped in matte stone. Shop the limited launch today with free shipping.",
       audioUrl: null,
       audioBase64: null,
+      sampleAudioUrl: null,
+      sampleName: null,
+      analysis: null,
+      envelope: [],
+      syncVideoToVoice: true,
       volume: 1.0,
       pitchSemitones: 0,
       speed: 1.0,
@@ -138,6 +145,7 @@ export default function App() {
     typeof window !== "undefined" ? window.innerWidth < 1024 : false
   );
   const [voiceGenerating, setVoiceGenerating] = useState(false);
+  const [voiceAnalyzing, setVoiceAnalyzing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [mediaRevision, setMediaRevision] = useState(0);
@@ -181,21 +189,25 @@ export default function App() {
     };
 
     for (const clip of state.clips) {
-      if (assets.mediaMap.has(clip.src)) continue;
-      if (clip.kind === "video") {
-        const video = document.createElement("video");
-        video.src = clip.src;
-        video.muted = true;
-        video.playsInline = true;
-        video.preload = "auto";
-        video.onloadeddata = () => {
-          if (active) {
-            assets.mediaMap.set(clip.src, video);
-            setMediaRevision((n) => n + 1);
-          }
-        };
-      } else {
-        loadImage(clip.src, (img) => assets.mediaMap.set(clip.src, img));
+      if (!assets.mediaMap.has(clip.src)) {
+        if (clip.kind === "video") {
+          const video = document.createElement("video");
+          video.src = clip.src;
+          video.muted = true;
+          video.playsInline = true;
+          video.preload = "auto";
+          video.onloadeddata = () => {
+            if (active) {
+              assets.mediaMap.set(clip.src, video);
+              setMediaRevision((n) => n + 1);
+            }
+          };
+        } else {
+          loadImage(clip.src, (img) => assets.mediaMap.set(clip.src, img));
+        }
+      }
+      if (clip.productOverlaySrc && !assets.mediaMap.has(clip.productOverlaySrc)) {
+        loadImage(clip.productOverlaySrc, (img) => assets.mediaMap.set(clip.productOverlaySrc!, img));
       }
     }
 
@@ -437,18 +449,90 @@ export default function App() {
     showToast("Custom background music loaded");
   };
 
-  const handleUploadCustomVoice = (file: File) => {
+  const handleUploadCustomVoice = async (file: File) => {
     const url = URL.createObjectURL(file);
+    const envelope = await extractAudioEnvelope(url);
     setState((prev) => ({
       ...prev,
       voice: {
         ...prev.voice,
         audioUrl: url,
         audioBase64: null,
+        envelope,
+        syncVideoToVoice: true,
         enabled: true,
       },
     }));
-    showToast("Custom voice-over audio loaded");
+    showToast("Custom voice-over synced to video");
+  };
+
+  const handleAnalyzeVoiceSample = async (file: File, applyDirectRecording = false) => {
+    setVoiceAnalyzing(true);
+    setVoiceError(null);
+    try {
+      const sampleUrl = URL.createObjectURL(file);
+      const { analysis, envelope } = await analyzeVoiceSample(sampleUrl, stateRef.current.voice.language);
+      setState((prev) => ({
+        ...prev,
+        voice: {
+          ...prev.voice,
+          sampleAudioUrl: sampleUrl,
+          sampleName: file.name,
+          analysis,
+          envelope,
+          syncVideoToVoice: true,
+          voiceId: analysis.recommendedVoiceId,
+          pitchSemitones: analysis.recommendedPitchSt,
+          speed: analysis.recommendedSpeed,
+          warmth: analysis.recommendedWarmth,
+          presence: analysis.recommendedPresence,
+          toneStyle: analysis.detectedToneStyle,
+          ...(applyDirectRecording ? { audioUrl: sampleUrl, audioBase64: null, enabled: true } : {}),
+        },
+      }));
+      showToast(`Matched your voice (${analysis.fundamentalHz}Hz · ${analysis.detectedGender})`);
+    } catch {
+      setVoiceError("Could not decode sample audio. Try an MP3, WAV, or M4A recording.");
+    } finally {
+      setVoiceAnalyzing(false);
+    }
+  };
+
+  const handleLoadCategoryPreset = (categoryId: string) => {
+    const tpl = BANGLA_CATEGORY_TEMPLATES.find((t) => t.id === categoryId);
+    if (!tpl) return;
+    const coverDur = state.brandKit.coverEnabled ? state.brandKit.coverDuration : 0;
+    setState((prev) => ({
+      ...prev,
+      projectName: tpl.label,
+      brandKit: {
+        ...prev.brandKit,
+        font: tpl.font,
+        coverHeadline: tpl.coverHeadline,
+        coverSubhead: tpl.coverSubhead,
+      },
+      clips: prev.clips.map((c) => ({
+        ...c,
+        liveMode: tpl.liveMode,
+        voiceReactive: true,
+      })),
+      voice: {
+        ...prev.voice,
+        voiceId: tpl.voiceId,
+        language: "bn-BD",
+        engine: "free_local",
+        script: tpl.script,
+        syncVideoToVoice: true,
+      },
+      subtitles: tpl.subtitles.map((cue, idx) => ({
+        id: `cat-sub-${Date.now()}-${idx}`,
+        start: Number(Math.max(0, coverDur + (cue.start - 1.4)).toFixed(2)),
+        end: Number(Math.max(0.5, coverDur + (cue.end - 1.4)).toFixed(2)),
+        text: cue.text,
+        highlightWord: cue.highlightWord,
+      })),
+    }));
+    showToast(`Applied Live Scene: ${tpl.label}`);
   };
 
   const handleLoadBanglaTemplate = () => {
@@ -528,16 +612,19 @@ export default function App() {
         throw new Error(data.error || "Voice generation failed.");
       }
       const dataUrl = `data:${data.mimeType || "audio/mpeg"};base64,${data.audioBase64}`;
+      const envelope = await extractAudioEnvelope(dataUrl);
       setState((prev) => ({
         ...prev,
         voice: {
           ...prev.voice,
           audioUrl: dataUrl,
           audioBase64: data.audioBase64,
+          envelope,
+          syncVideoToVoice: true,
           enabled: true,
         },
       }));
-      showToast(`Generated ${data.voice} voice-over`);
+      showToast(`Generated & synced ${data.voice}`);
     } catch (err) {
       setVoiceError(err instanceof Error ? err.message : "Could not synthesize voice-over.");
     } finally {
@@ -737,7 +824,9 @@ export default function App() {
             onUploadCover={handleUploadCover}
             onUploadLogo={handleUploadLogo}
             onUploadCustomMusic={handleUploadCustomMusic}
-            onUploadCustomVoice={handleUploadCustomVoice}
+            onUploadCustomVoice={(f) => void handleUploadCustomVoice(f)}
+            onAnalyzeVoiceSample={handleAnalyzeVoiceSample}
+            voiceAnalyzing={voiceAnalyzing}
             onUpdateClip={(id, patch) =>
               setState((prev) => ({
                 ...prev,
@@ -828,6 +917,7 @@ export default function App() {
             }}
             onDeleteBrandKit={handleDeleteBrandKit}
             onLoadBanglaTemplate={handleLoadBanglaTemplate}
+            onLoadCategoryPreset={handleLoadCategoryPreset}
           />
         </aside>
 
@@ -1006,7 +1096,9 @@ export default function App() {
                   onUploadCover={handleUploadCover}
                   onUploadLogo={handleUploadLogo}
                   onUploadCustomMusic={handleUploadCustomMusic}
-                  onUploadCustomVoice={handleUploadCustomVoice}
+                  onUploadCustomVoice={(f) => void handleUploadCustomVoice(f)}
+                  onAnalyzeVoiceSample={handleAnalyzeVoiceSample}
+                  voiceAnalyzing={voiceAnalyzing}
                   onUpdateClip={(id, patch) =>
                     setState((prev) => ({
                       ...prev,
@@ -1097,6 +1189,7 @@ export default function App() {
                   }}
                   onDeleteBrandKit={handleDeleteBrandKit}
                   onLoadBanglaTemplate={handleLoadBanglaTemplate}
+                  onLoadCategoryPreset={handleLoadCategoryPreset}
                 />
               </div>
             </div>

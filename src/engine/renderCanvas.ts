@@ -5,6 +5,7 @@ import type {
   SubtitleCue,
   TransitionType,
 } from "../types";
+import { VOICE_ENVELOPE_FPS } from "./voiceAnalyzer";
 
 export type LoadedMedia = HTMLImageElement | HTMLVideoElement;
 
@@ -64,6 +65,149 @@ function drawCoverImage(
   ctx.drawImage(media, x, y, drawW, drawH);
 }
 
+function getVoiceEnergy(state: EditorState, time: number): number {
+  if (!state.voice.enabled || state.voice.syncVideoToVoice === false) return 0;
+  const env = state.voice.envelope;
+  if (!env || env.length === 0) return 0;
+  const rel = time - state.voice.startOffset;
+  if (rel < 0) return 0;
+  const idxFloat = rel * VOICE_ENVELOPE_FPS;
+  const idx0 = Math.floor(idxFloat);
+  if (idx0 >= env.length) return 0;
+  const idx1 = Math.min(env.length - 1, idx0 + 1);
+  const frac = idxFloat - idx0;
+  return env[idx0] * (1 - frac) + env[idx1] * frac;
+}
+
+function drawProductDuoCard(
+  ctx: CanvasRenderingContext2D,
+  productMedia: LoadedMedia,
+  w: number,
+  h: number,
+  tSec: number,
+  voiceEnergy: number,
+  mode: NonNullable<ClipItem["liveMode"]>,
+  accentColor: string
+): void {
+  const cardSize = Math.round(w * (mode === "baby_play" ? 0.3 : 0.28));
+  const { sw, sh } = getSourceDims(productMedia);
+  const ratio = sw / Math.max(1, sh);
+  const boxW = ratio >= 1 ? cardSize : Math.round(cardSize * ratio);
+  const boxH = ratio >= 1 ? Math.round(cardSize / ratio) : cardSize;
+
+  const bob = Math.sin(tSec * (mode === "baby_play" ? 3.2 : 2.1)) * (h * 0.012);
+  const tilt =
+    mode === "baby_play"
+      ? Math.sin(tSec * 2.5) * 0.06
+      : mode === "man_model"
+        ? -0.04 + voiceEnergy * 0.04
+        : Math.sin(tSec * 1.6) * 0.035;
+  const popScale = 1 + voiceEnergy * 0.1;
+
+  const cx = mode === "man_model" ? w * 0.78 : w * 0.77;
+  const cy = mode === "baby_play" ? h * 0.61 + bob : h * 0.64 + bob;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(tilt);
+  ctx.scale(popScale, popScale);
+
+  // Studio drop shadow + soft aura
+  ctx.shadowColor = "rgba(0,0,0,0.65)";
+  ctx.shadowBlur = Math.round(w * 0.035);
+  ctx.shadowOffsetY = Math.round(h * 0.01);
+
+  const pad = Math.round(w * 0.016);
+  const frameW = boxW + pad * 2;
+  const frameH = boxH + pad * 2;
+  const r = Math.round(w * 0.03);
+
+  ctx.fillStyle = "rgba(18, 20, 26, 0.82)";
+  roundRect(ctx, -frameW / 2, -frameH / 2, frameW, frameH, r);
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.strokeStyle = accentColor || "rgba(255,255,255,0.45)";
+  ctx.lineWidth = Math.max(2, Math.round(w * 0.004));
+  ctx.stroke();
+
+  ctx.save();
+  roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, Math.max(4, r - pad / 2));
+  ctx.clip();
+  ctx.drawImage(productMedia, -boxW / 2, -boxH / 2, boxW, boxH);
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function drawLiveSceneAtmosphere(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  tSec: number,
+  voiceEnergy: number,
+  mode: NonNullable<ClipItem["liveMode"]>,
+  assets: RenderAssets,
+  clip: ClipItem,
+  accentColor: string
+): void {
+  if (mode === "none") return;
+
+  ctx.save();
+  if (mode === "baby_play") {
+    // Warm joyful glow & gentle floating bokeh sparkles
+    const pulse = 0.14 + voiceEnergy * 0.16;
+    const glow = ctx.createRadialGradient(w * 0.5, h * 0.42, w * 0.06, w * 0.5, h * 0.45, w * 0.72);
+    glow.addColorStop(0, `rgba(255, 224, 145, ${pulse.toFixed(3)})`);
+    glow.addColorStop(1, "rgba(255, 190, 95, 0)");
+    ctx.globalCompositeOperation = "screen";
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < 8; i++) {
+      const seed = i * 1.73;
+      const px = ((0.14 + 0.72 * ((Math.sin(seed * 3.1) + 1) / 2)) + Math.sin(tSec * 0.9 + seed) * 0.04) * w;
+      const py = (((0.88 - ((tSec * 0.11 + i * 0.13) % 0.8))) * h);
+      const rad = w * (0.014 + (i % 3) * 0.008) * (1 + voiceEnergy * 0.35);
+      const orb = ctx.createRadialGradient(px, py, 0, px, py, rad);
+      orb.addColorStop(0, "rgba(255, 245, 200, 0.75)");
+      orb.addColorStop(1, "rgba(255, 210, 120, 0)");
+      ctx.fillStyle = orb;
+      ctx.beginPath();
+      ctx.arc(px, py, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (mode === "woman_model" || mode === "man_model") {
+    // Editorial studio rim light sweep synced to voice & rhythm
+    const sweepX = (0.2 + ((tSec * 0.22) % 0.8)) * w;
+    const alpha = (mode === "man_model" ? 0.16 : 0.13) + voiceEnergy * 0.16;
+    const beam = ctx.createLinearGradient(sweepX - w * 0.28, 0, sweepX + w * 0.28, h);
+    beam.addColorStop(0, "rgba(255,255,255,0)");
+    beam.addColorStop(0.5, mode === "woman_model" ? `rgba(255, 232, 214, ${alpha.toFixed(3)})` : `rgba(205, 230, 255, ${alpha.toFixed(3)})`);
+    beam.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.globalCompositeOperation = "screen";
+    ctx.fillStyle = beam;
+    ctx.fillRect(0, 0, w, h);
+  } else if (mode === "product_orbit") {
+    const auraAlpha = 0.16 + voiceEnergy * 0.22;
+    const aura = ctx.createRadialGradient(w * 0.5, h * 0.52, w * 0.05, w * 0.5, h * 0.52, w * 0.52);
+    aura.addColorStop(0, `rgba(255, 255, 255, ${auraAlpha.toFixed(3)})`);
+    aura.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.globalCompositeOperation = "screen";
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.restore();
+
+  if (clip.productOverlaySrc) {
+    const prodMedia = assets.mediaMap.get(clip.productOverlaySrc);
+    if (prodMedia) {
+      drawProductDuoCard(ctx, prodMedia, w, h, tSec, voiceEnergy, mode, accentColor);
+    }
+  }
+}
+
 function drawClip(
   ctx: CanvasRenderingContext2D,
   clip: ClipItem,
@@ -73,7 +217,8 @@ function drawClip(
   assets: RenderAssets,
   extraZoom = 1,
   extraX = 0,
-  extraY = 0
+  extraY = 0,
+  liveOpts?: { tSec: number; voiceEnergy: number; accentColor: string }
 ): void {
   const media = assets.mediaMap.get(clip.src);
   if (!media) {
@@ -92,7 +237,12 @@ function drawClip(
   let zoom = 1.04;
   let panX = 0;
   let panY = 0;
+  let liveAngle = 0;
+  let liveOffsetY = 0;
   const p = Math.max(0, Math.min(1, progress));
+  const tSec = liveOpts?.tSec ?? p * clip.duration;
+  const voiceEnergy = clip.voiceReactive !== false ? (liveOpts?.voiceEnergy ?? 0) : 0;
+  const mode = clip.liveMode ?? "none";
 
   if (clip.motion === "zoom-in") {
     zoom = 1.0 + p * 0.12;
@@ -108,10 +258,52 @@ function drawClip(
     zoom = 1.02;
   }
 
+  // 2.5D Live Scene Kinematics (reacts smoothly to time + voice envelope)
+  if (mode === "baby_play") {
+    const bounce = Math.abs(Math.sin(tSec * 2.8));
+    zoom += 0.04 + bounce * 0.025 + voiceEnergy * 0.04;
+    liveAngle = Math.sin(tSec * 2.2) * 0.018;
+    liveOffsetY = -bounce * (h * 0.012);
+    panX += Math.sin(tSec * 1.4) * 0.18;
+  } else if (mode === "woman_model") {
+    zoom += 0.05 + Math.sin(tSec * 1.7) * 0.018 + voiceEnergy * 0.032;
+    liveAngle = Math.sin(tSec * 1.35) * 0.012;
+    panX += Math.sin(tSec * 1.1) * 0.28;
+    panY += Math.cos(tSec * 1.7) * 0.14;
+  } else if (mode === "man_model") {
+    zoom += 0.06 + voiceEnergy * 0.055;
+    liveAngle = Math.cos(tSec * 1.9) * 0.015;
+    panX += Math.cos(tSec * 1.5) * 0.26;
+  } else if (mode === "product_orbit") {
+    zoom += 0.05 + voiceEnergy * 0.05;
+    liveOffsetY = Math.sin(tSec * 2.4) * (h * 0.018);
+  } else if (voiceEnergy > 0.05) {
+    zoom += voiceEnergy * 0.028;
+  }
+
   ctx.save();
-  ctx.translate(extraX, extraY);
+  ctx.translate(extraX + w / 2, extraY + h / 2 + liveOffsetY);
+  if (liveAngle !== 0) ctx.rotate(liveAngle);
+  ctx.translate(-w / 2, -h / 2);
   drawCoverImage(ctx, media, w, h, zoom * extraZoom, panX, panY);
   ctx.restore();
+
+  if (mode !== "none") {
+    ctx.save();
+    ctx.translate(extraX, extraY);
+    drawLiveSceneAtmosphere(
+      ctx,
+      w,
+      h,
+      tSec,
+      voiceEnergy,
+      mode,
+      assets,
+      clip,
+      liveOpts?.accentColor ?? "#FF5C35"
+    );
+    ctx.restore();
+  }
 }
 
 function easeInOutCubic(t: number): number {
@@ -128,16 +320,17 @@ function renderTransition(
   fromProgress: number,
   toClip: ClipItem,
   toProgress: number,
-  assets: RenderAssets
+  assets: RenderAssets,
+  liveOpts?: { tSec: number; voiceEnergy: number; accentColor: string }
 ): void {
   const e = easeInOutCubic(t);
 
   switch (type) {
     case "cross_dissolve": {
-      drawClip(ctx, fromClip, fromProgress, w, h, assets);
+      drawClip(ctx, fromClip, fromProgress, w, h, assets, 1, 0, 0, liveOpts);
       ctx.save();
       ctx.globalAlpha = e;
-      drawClip(ctx, toClip, toProgress, w, h, assets);
+      drawClip(ctx, toClip, toProgress, w, h, assets, 1, 0, 0, liveOpts);
       ctx.restore();
       break;
     }
@@ -145,25 +338,25 @@ function renderTransition(
       const offset = e * w;
       ctx.save();
       ctx.filter = `blur(${Math.sin(t * Math.PI) * 14}px)`;
-      drawClip(ctx, fromClip, fromProgress, w, h, assets, 1.08, -offset, 0);
-      drawClip(ctx, toClip, toProgress, w, h, assets, 1.08, w - offset, 0);
+      drawClip(ctx, fromClip, fromProgress, w, h, assets, 1.08, -offset, 0, liveOpts);
+      drawClip(ctx, toClip, toProgress, w, h, assets, 1.08, w - offset, 0, liveOpts);
       ctx.restore();
       break;
     }
     case "slide_push": {
       const offset = e * h;
-      drawClip(ctx, fromClip, fromProgress, w, h, assets, 1.02, 0, -offset * 0.45);
-      drawClip(ctx, toClip, toProgress, w, h, assets, 1.02, 0, h - offset);
+      drawClip(ctx, fromClip, fromProgress, w, h, assets, 1.02, 0, -offset * 0.45, liveOpts);
+      drawClip(ctx, toClip, toProgress, w, h, assets, 1.02, 0, h - offset, liveOpts);
       break;
     }
     case "zoom_punch": {
       if (t < 0.5) {
         const sub = t * 2;
-        drawClip(ctx, fromClip, fromProgress, w, h, assets, 1 + sub * sub * 0.45);
+        drawClip(ctx, fromClip, fromProgress, w, h, assets, 1 + sub * sub * 0.45, 0, 0, liveOpts);
       } else {
         const sub = (t - 0.5) * 2;
         const rev = 1 - sub;
-        drawClip(ctx, toClip, toProgress, w, h, assets, 1 + rev * rev * 0.45);
+        drawClip(ctx, toClip, toProgress, w, h, assets, 1 + rev * rev * 0.45, 0, 0, liveOpts);
       }
       const flash = Math.pow(1 - Math.abs(t - 0.5) * 2, 2.5);
       ctx.fillStyle = `rgba(255,255,255,${(flash * 0.25).toFixed(3)})`;
@@ -171,7 +364,7 @@ function renderTransition(
       break;
     }
     case "film_burn": {
-      drawClip(ctx, t < 0.5 ? fromClip : toClip, t < 0.5 ? fromProgress : toProgress, w, h, assets);
+      drawClip(ctx, t < 0.5 ? fromClip : toClip, t < 0.5 ? fromProgress : toProgress, w, h, assets, 1, 0, 0, liveOpts);
       const intensity = Math.sin(t * Math.PI);
       const grad = ctx.createRadialGradient(w * 0.65, h * 0.35, w * 0.05, w * 0.5, h * 0.5, w * 0.9);
       grad.addColorStop(0, `rgba(255, 224, 155, ${(intensity * 0.95).toFixed(3)})`);
@@ -195,7 +388,7 @@ function renderTransition(
         ctx.beginPath();
         ctx.rect(0, i * sliceH, w, sliceH + 1);
         ctx.clip();
-        drawClip(ctx, useNext ? toClip : fromClip, useNext ? toProgress : fromProgress, w, h, assets, 1.04, dx, 0);
+        drawClip(ctx, useNext ? toClip : fromClip, useNext ? toProgress : fromProgress, w, h, assets, 1.04, dx, 0, liveOpts);
         ctx.restore();
       }
       ctx.fillStyle = `rgba(255, 92, 53, ${(Math.sin(t * Math.PI) * 0.2).toFixed(3)})`;
@@ -206,20 +399,20 @@ function renderTransition(
       const blur = Math.sin(t * Math.PI) * 20;
       ctx.save();
       ctx.filter = `blur(${blur.toFixed(1)}px)`;
-      drawClip(ctx, fromClip, fromProgress, w, h, assets, 1 + e * 0.08);
+      drawClip(ctx, fromClip, fromProgress, w, h, assets, 1 + e * 0.08, 0, 0, liveOpts);
       ctx.globalAlpha = e;
-      drawClip(ctx, toClip, toProgress, w, h, assets, 1.08 - e * 0.08);
+      drawClip(ctx, toClip, toProgress, w, h, assets, 1.08 - e * 0.08, 0, 0, liveOpts);
       ctx.restore();
       break;
     }
     case "iris_reveal": {
-      drawClip(ctx, fromClip, fromProgress, w, h, assets);
+      drawClip(ctx, fromClip, fromProgress, w, h, assets, 1, 0, 0, liveOpts);
       ctx.save();
       const maxR = Math.hypot(w, h) * 0.6;
       ctx.beginPath();
       ctx.arc(w / 2, h / 2, maxR * e, 0, Math.PI * 2);
       ctx.clip();
-      drawClip(ctx, toClip, toProgress, w, h, assets);
+      drawClip(ctx, toClip, toProgress, w, h, assets, 1, 0, 0, liveOpts);
       ctx.restore();
       break;
     }
@@ -522,6 +715,12 @@ export function drawFrame(
   }
 
   const coverDur = state.brandKit.coverEnabled ? state.brandKit.coverDuration : 0;
+  const voiceEnergy = getVoiceEnergy(state, time);
+  const liveOpts = {
+    tSec: time,
+    voiceEnergy,
+    accentColor: state.brandKit.primaryColor || "#FF5C35",
+  };
 
   ctx.save();
   ctx.filter = buildCssFilter(state.filter);
@@ -555,10 +754,11 @@ export function drawFrame(
             localProgress,
             nextClip,
             transProgress * (transDur / Math.max(0.01, nextClip.duration)),
-            assets
+            assets,
+            liveOpts
           );
         } else {
-          drawClip(ctx, clip, localProgress, w, h, assets);
+          drawClip(ctx, clip, localProgress, w, h, assets, 1, 0, 0, liveOpts);
         }
         drawn = true;
         break;
@@ -568,7 +768,7 @@ export function drawFrame(
 
     if (!drawn) {
       const last = state.clips[state.clips.length - 1];
-      drawClip(ctx, last, 1, w, h, assets);
+      drawClip(ctx, last, 1, w, h, assets, 1, 0, 0, liveOpts);
     }
   }
   ctx.restore();

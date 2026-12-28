@@ -209,62 +209,187 @@ export const TRANSITIONS: TransitionMeta[] = [
   { id: "iris_reveal", name: "Iris Reveal", tag: "Spotlight" },
 ];
 
+export const LIVE_SCENE_MODES: Array<{
+  id: import("../types").LiveSceneMode;
+  name: string;
+  banglaName: string;
+  desc: string;
+}> = [
+  {
+    id: "none",
+    name: "Standard Motion",
+    banglaName: "সাধারণ মোশন",
+    desc: "Clean zoom/pan camera move",
+  },
+  {
+    id: "baby_play",
+    name: "Baby Smile & Play + Product",
+    banglaName: "শিশুর হাসি ও খেলার লাইভ দৃশ্য",
+    desc: "Playful joyful bounce, warm golden sparkles & floating product duo",
+  },
+  {
+    id: "woman_model",
+    name: "Woman Product Modeling",
+    banglaName: "নারী মডেলিং ও বিউটি",
+    desc: "2.5D runway sway, soft beauty rim-glow & foreground product showcase",
+  },
+  {
+    id: "man_model",
+    name: "Man Lifestyle Modeling",
+    banglaName: "পুরুষ মডেলিং ও স্মার্ট লুক",
+    desc: "Dynamic parallax angle, bold specular sweep & voice-synced product pop",
+  },
+  {
+    id: "product_orbit",
+    name: "3D Product Levitation",
+    banglaName: "প্রোডাক্ট থ্রি-ডি ফ্লোটিং",
+    desc: "Studio pedestal float with voice-reactive glow & gleam",
+  },
+];
+
 export interface VoiceOption {
   id: VoiceId;
   name: string;
   gender: "Female" | "Male";
   region: "Bangladeshi Bangla" | "Bangla (WB)" | "English (US)";
   engine: "free_local" | "gemini";
+  baseModel: string;
+  defaultRatePct: number;
+  defaultPitchSt: number;
+  defaultWarmth: number;
+  defaultPresence: number;
   profile: string;
 }
 
 export const VOICE_OPTIONS: VoiceOption[] = [
   {
-    id: "bn-BD-NabanitaNeural",
-    name: "Nabanita (নবনীতা)",
+    id: "bn-bd-nabanita-luxe",
+    name: "নবনীতা · ঢাকা লাক্সারি (Nabanita Luxe)",
     gender: "Female",
     region: "Bangladeshi Bangla",
     engine: "free_local",
-    profile: "Warm, natural Dhaka commercial voice · Free",
+    baseModel: "bn-BD-NabanitaNeural",
+    defaultRatePct: -4,
+    defaultPitchSt: 0,
+    defaultWarmth: 3,
+    defaultPresence: 2,
+    profile: "Poised, velvet Dhaka luxury beauty & skincare commercial · Free",
   },
   {
-    id: "bn-BD-PradeepNeural",
-    name: "Pradeep (প্রদীপ)",
+    id: "bn-bd-mim-creator",
+    name: "মিম · ট্রেন্ডিং রিলস (Mim Reels Creator)",
+    gender: "Female",
+    region: "Bangladeshi Bangla",
+    engine: "free_local",
+    baseModel: "bn-BD-NabanitaNeural",
+    defaultRatePct: 10,
+    defaultPitchSt: 1.8,
+    defaultWarmth: 1,
+    defaultPresence: 4,
+    profile: "Bright, expressive Gen-Z Dhaka TikTok & fashion host · Free",
+  },
+  {
+    id: "bn-bd-tasnia-care",
+    name: "তাসনিয়া · বেবি ও কেয়ার (Tasnia Warm)",
+    gender: "Female",
+    region: "Bangladeshi Bangla",
+    engine: "free_local",
+    baseModel: "bn-BD-NabanitaNeural",
+    defaultRatePct: -2,
+    defaultPitchSt: 0.7,
+    defaultWarmth: 4,
+    defaultPresence: 2,
+    profile: "Gentle, smiling motherly tone for baby, food & family products · Free",
+  },
+  {
+    id: "bn-bd-pradeep-brand",
+    name: "প্রদীপ · ব্র্যান্ড ভয়েস (Pradeep Studio)",
     gender: "Male",
     region: "Bangladeshi Bangla",
     engine: "free_local",
-    profile: "Deep, confident Bangladeshi promo voice · Free",
+    baseModel: "bn-BD-PradeepNeural",
+    defaultRatePct: -6,
+    defaultPitchSt: -2.0,
+    defaultWarmth: 4,
+    defaultPresence: 3,
+    profile: "Deep, authoritative Bangladeshi cinema & luxury brand voice · Free",
+  },
+  {
+    id: "bn-bd-rafi-promo",
+    name: "রাফি · ফ্ল্যাশ অফার (Rafi Promo Host)",
+    gender: "Male",
+    region: "Bangladeshi Bangla",
+    engine: "free_local",
+    baseModel: "bn-BD-PradeepNeural",
+    defaultRatePct: 12,
+    defaultPitchSt: 1.2,
+    defaultWarmth: 2,
+    defaultPresence: 4,
+    profile: "High-energy Dhaka e-commerce sale, gadget & menswear ad · Free",
+  },
+  {
+    id: "bn-bd-kabir-story",
+    name: "কবীর · স্টোরিটেলিং (Kabir Calm)",
+    gender: "Male",
+    region: "Bangladeshi Bangla",
+    engine: "free_local",
+    baseModel: "bn-BD-PradeepNeural",
+    defaultRatePct: -3,
+    defaultPitchSt: -0.8,
+    defaultWarmth: 3,
+    defaultPresence: 2,
+    profile: "Natural, trustworthy Dhaka creator review & documentary · Free",
   },
   {
     id: "bn-IN-TanishaaNeural",
-    name: "Tanishaa (তানিশা)",
+    name: "তানিশা · সফট এডিটোরিয়াল (Tanishaa)",
     gender: "Female",
     region: "Bangla (WB)",
     engine: "free_local",
+    baseModel: "bn-IN-TanishaaNeural",
+    defaultRatePct: 0,
+    defaultPitchSt: 0,
+    defaultWarmth: 2,
+    defaultPresence: 2,
     profile: "Soft, bright editorial Bangla · Free",
   },
   {
     id: "bn-IN-BashkarNeural",
-    name: "Bashkar (ভাস্কর)",
+    name: "ভাস্কর · ক্ল্যাসিক অ্যাড (Bashkar)",
     gender: "Male",
     region: "Bangla (WB)",
     engine: "free_local",
+    baseModel: "bn-IN-BashkarNeural",
+    defaultRatePct: 0,
+    defaultPitchSt: 0,
+    defaultWarmth: 2,
+    defaultPresence: 2,
     profile: "Clear, bold Bangla ad host · Free",
   },
   {
     id: "en-US-AriaNeural",
-    name: "Aria",
+    name: "Aria (English US)",
     gender: "Female",
     region: "English (US)",
     engine: "free_local",
+    baseModel: "en-US-AriaNeural",
+    defaultRatePct: 0,
+    defaultPitchSt: 0,
+    defaultWarmth: 2,
+    defaultPresence: 3,
     profile: "Modern e-commerce creator · Free",
   },
   {
     id: "en-US-GuyNeural",
-    name: "Guy",
+    name: "Guy (English US)",
     gender: "Male",
     region: "English (US)",
     engine: "free_local",
+    baseModel: "en-US-GuyNeural",
+    defaultRatePct: 2,
+    defaultPitchSt: 0,
+    defaultWarmth: 2,
+    defaultPresence: 3,
     profile: "Energetic product launch host · Free",
   },
   {
@@ -273,15 +398,12 @@ export const VOICE_OPTIONS: VoiceOption[] = [
     gender: "Female",
     region: "English (US)",
     engine: "gemini",
+    baseModel: "Kore",
+    defaultRatePct: 0,
+    defaultPitchSt: 0,
+    defaultWarmth: 2,
+    defaultPresence: 3,
     profile: "Studio commercial · Optional Gemini API",
-  },
-  {
-    id: "Zephyr",
-    name: "Zephyr",
-    gender: "Female",
-    region: "English (US)",
-    engine: "gemini",
-    profile: "Bright creator · Optional Gemini API",
   },
   {
     id: "Puck",
@@ -289,23 +411,12 @@ export const VOICE_OPTIONS: VoiceOption[] = [
     gender: "Male",
     region: "English (US)",
     engine: "gemini",
+    baseModel: "Puck",
+    defaultRatePct: 0,
+    defaultPitchSt: 0,
+    defaultWarmth: 2,
+    defaultPresence: 3,
     profile: "Upbeat host · Optional Gemini API",
-  },
-  {
-    id: "Charon",
-    name: "Charon",
-    gender: "Male",
-    region: "English (US)",
-    engine: "gemini",
-    profile: "Deep narrator · Optional Gemini API",
-  },
-  {
-    id: "Fenrir",
-    name: "Fenrir",
-    gender: "Male",
-    region: "English (US)",
-    engine: "gemini",
-    profile: "Bold promo · Optional Gemini API",
   },
 ];
 
@@ -323,22 +434,22 @@ export const VOICE_TONE_PRESETS = [
     style: "Energetic, exciting Bangladeshi e-commerce flash sale ad tone",
   },
   {
-    label: "বন্ধুত্বপূর্ণ রিভিউ",
+    label: "বেবি ও মম কেয়ার",
+    ratePct: -2,
+    pitchSt: 0.8,
+    style: "Gentle, smiling, affectionate Bangladeshi voice for baby and family care",
+  },
+  {
+    label: "ফ্যাশন মডেলিং",
     ratePct: 4,
     pitchSt: 0.5,
-    style: "Friendly, trustworthy Dhaka creator recommending a favorite product",
+    style: "Stylish, confident Dhaka fashion and beauty reel presenter",
   },
   {
     label: "গভীর ব্র্যান্ড ভয়েস",
     ratePct: -8,
-    pitchSt: -2.5,
+    pitchSt: -2.2,
     style: "Deep, authoritative Bangladeshi brand film narrator",
-  },
-  {
-    label: "Luxury Calm",
-    ratePct: -6,
-    pitchSt: -0.5,
-    style: "Soft, confident, poised luxury beauty commercial narrator with deliberate pacing",
   },
   {
     label: "Energetic Promo",
@@ -351,7 +462,7 @@ export const VOICE_TONE_PRESETS = [
 export const BANGLA_SAMPLE_TEMPLATE = {
   coverHeadline: "লাক্সারি গ্লো সিরাম",
   coverSubhead: "সীমিত অফার · আজই অর্ডার করলে ২০% ছাড়",
-  voiceId: "bn-BD-NabanitaNeural" as VoiceId,
+  voiceId: "bn-bd-nabanita-luxe" as VoiceId,
   script:
     "ত্বকের আসল উজ্জ্বলতা ফিরে পেতে চান? নিয়ে এলাম আমাদের নতুন প্রিমিয়াম গ্লো সিরাম। প্রাকৃতিক উপাদানে তৈরি, যা প্রথম ব্যবহারেই দেবে সতেজ ও মসৃণ ত্বক। আজই অর্ডার করুন আর পান ফ্রি হোম ডেলিভারি।",
   subtitles: [
@@ -361,6 +472,70 @@ export const BANGLA_SAMPLE_TEMPLATE = {
     { start: 10.2, end: 13.6, text: "আজই অর্ডার করুন · ফ্রি হোম ডেলিভারি।", highlightWord: "অর্ডার" },
   ],
 };
+
+export const BANGLA_CATEGORY_TEMPLATES: Array<{
+  id: string;
+  label: string;
+  liveMode: import("../types").LiveSceneMode;
+  voiceId: VoiceId;
+  font: import("../types").BrandFont;
+  coverHeadline: string;
+  coverSubhead: string;
+  script: string;
+  subtitles: Array<{ start: number; end: number; text: string; highlightWord: string }>;
+}> = [
+  {
+    id: "baby",
+    label: "শিশুর হাসি ও প্রোডাক্ট",
+    liveMode: "baby_play",
+    voiceId: "bn-bd-tasnia-care",
+    font: "Anek Bangla",
+    coverHeadline: "সোনামণির নিরাপদ আনন্দ",
+    coverSubhead: "১০০% বেবি-সেফ কোমল যত্ন · সারা বাংলাদেশে হোম ডেলিভারি",
+    script:
+      "আপনার সোনামণির হাসিই তো আপনার সবচেয়ে বড় আনন্দ! তাই নিয়ে এলাম শতভাগ নিরাপদ ও নরম বেবি প্রোডাক্ট। খেলাধুলা আর যত্নে শিশু থাকবে সারাক্ষণ হাসিখুশি ও আরামে। আজই অর্ডার করুন বিশেষ ছাড়ে!",
+    subtitles: [
+      { start: 1.4, end: 4.2, text: "আপনার সোনামণির হাসিই সবচেয়ে বড় আনন্দ!", highlightWord: "হাসিই" },
+      { start: 4.2, end: 7.2, text: "শতভাগ নিরাপদ ও কোমল বেবি প্রোডাক্ট।", highlightWord: "নিরাপদ" },
+      { start: 7.2, end: 10.3, text: "খেলাধুলায় শিশু থাকবে হাসিখুশি ও আরামে।", highlightWord: "হাসিখুশি" },
+      { start: 10.3, end: 13.5, text: "আজই অর্ডার করুন বিশেষ ছাড়ে!", highlightWord: "অর্ডার" },
+    ],
+  },
+  {
+    id: "woman",
+    label: "নারী মডেলিং ও বিউটি",
+    liveMode: "woman_model",
+    voiceId: "bn-bd-mim-creator",
+    font: "Hind Siliguri",
+    coverHeadline: "ঢাকা প্রিমিয়াম কালেকশন",
+    coverSubhead: "নতুন স্টাইল ও গ্লো · ক্যাশ অন ডেলিভারি",
+    script:
+      "প্রতিদিন নিজেকে আরও আত্মবিশ্বাসী আর আকর্ষণীয় দেখতে চান? আমাদের নতুন কালেকশন আর স্কিনকেয়ার ঠিক আপনার জন্যই তৈরি। নিখুঁত ফিনিশ আর আরামদায়ক অনুভূতিতে থাকুন সবার নজরকাড়া। অর্ডার করতে ইনবক্স করুন এখনই!",
+    subtitles: [
+      { start: 1.4, end: 4.2, text: "নিজেকে আরও আকর্ষণীয় দেখতে চান?", highlightWord: "আকর্ষণীয়" },
+      { start: 4.2, end: 7.2, text: "আমাদের নতুন প্রিমিয়াম কালেকশন আপনার জন্য।", highlightWord: "প্রিমিয়াম" },
+      { start: 7.2, end: 10.4, text: "নিখুঁত ফিনিশে থাকুন সবার নজরকাড়া।", highlightWord: "নজরকাড়া" },
+      { start: 10.4, end: 13.5, text: "অর্ডার করতে ইনবক্স করুন এখনই!", highlightWord: "এখনই" },
+    ],
+  },
+  {
+    id: "man",
+    label: "পুরুষ মডেলিং ও গ্যাজেট",
+    liveMode: "man_model",
+    voiceId: "bn-bd-rafi-promo",
+    font: "Tiro Bangla",
+    coverHeadline: "স্মার্ট মেনজ স্টাইল এডিশন",
+    coverSubhead: "প্রিমিয়াম কোয়ালিটি · ২৪ ঘণ্টায় ডেলিভারি",
+    script:
+      "স্মার্ট লুক আর প্রিমিয়াম পারফরম্যান্স একসাথে চান? দেখে নিন আমাদের লেটেস্ট মেনজ কালেকশন। অফিস, পার্টি কিংবা প্রতিদিনের স্টাইলে দেবে নিখুঁত ফিট আর আধুনিক লুক। স্টক শেষ হওয়ার আগেই অর্ডার কনফার্ম করুন!",
+    subtitles: [
+      { start: 1.4, end: 4.2, text: "স্মার্ট লুক আর পারফরম্যান্স একসাথে!", highlightWord: "স্মার্ট" },
+      { start: 4.2, end: 7.2, text: "দেখে নিন লেটেস্ট মেনজ কালেকশন।", highlightWord: "লেটেস্ট" },
+      { start: 7.2, end: 10.4, text: "প্রতিদিনের স্টাইলে নিখুঁত আধুনিক লুক।", highlightWord: "আধুনিক" },
+      { start: 10.4, end: 13.5, text: "স্টক শেষ হওয়ার আগেই অর্ডার করুন!", highlightWord: "অর্ডার" },
+    ],
+  },
+];
 
 export const FONT_OPTIONS: Array<{ value: string; label: string; group: string }> = [
   { value: "Hind Siliguri", label: "Hind Siliguri (হিন্দ শিলিগুড়ি — Modern Bangla)", group: "Bangla" },

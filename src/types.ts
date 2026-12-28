@@ -36,7 +36,20 @@ export type MusicTrackId =
   | "ambient_atelier"
   | "custom";
 
+export type LiveSceneMode =
+  | "none"
+  | "baby_play"
+  | "woman_model"
+  | "man_model"
+  | "product_orbit";
+
 export type VoiceId =
+  | "bn-bd-nabanita-luxe"
+  | "bn-bd-mim-creator"
+  | "bn-bd-tasnia-care"
+  | "bn-bd-pradeep-brand"
+  | "bn-bd-rafi-promo"
+  | "bn-bd-kabir-story"
   | "bn-BD-NabanitaNeural"
   | "bn-BD-PradeepNeural"
   | "bn-IN-TanishaaNeural"
@@ -74,6 +87,9 @@ export interface ClipItem {
   src: string;
   duration: number; // seconds
   motion: "zoom-in" | "zoom-out" | "pan-right" | "pan-left" | "static";
+  liveMode?: LiveSceneMode;
+  productOverlaySrc?: string | null;
+  voiceReactive?: boolean;
   transitionOut: TransitionType;
   transitionDuration: number; // seconds (0.25 - 1.2)
   trimStart?: number; // for videos
@@ -115,6 +131,22 @@ export interface SubtitleSettings {
   bgOpacity: number; // 0 - 0.9
 }
 
+export interface VoiceProfileAnalysis {
+  detectedGender: "Female" | "Male";
+  fundamentalHz: number;
+  warmthScore: number; // 0 - 100
+  clarityScore: number; // 0 - 100
+  cadenceLabel: "Calm & Poised" | "Natural Conversational" | "Fast & Energetic";
+  durationSeconds: number;
+  recommendedVoiceId: VoiceId;
+  recommendedPitchSt: number;
+  recommendedSpeed: number;
+  recommendedWarmth: number;
+  recommendedPresence: number;
+  detectedToneStyle: string;
+  speechSegments: Array<{ start: number; end: number }>;
+}
+
 export interface VoiceSettings {
   voiceId: VoiceId;
   language: ScriptLanguage;
@@ -123,6 +155,11 @@ export interface VoiceSettings {
   script: string;
   audioUrl: string | null; // data URL or object URL
   audioBase64: string | null;
+  sampleAudioUrl?: string | null;
+  sampleName?: string | null;
+  analysis?: VoiceProfileAnalysis | null;
+  envelope?: number[]; // 20Hz normalized amplitude array (0..1) for live video sync
+  syncVideoToVoice?: boolean;
   volume: number; // 0 - 1.5
   pitchSemitones: number; // -12 to +12
   speed: number; // 0.75 - 1.4

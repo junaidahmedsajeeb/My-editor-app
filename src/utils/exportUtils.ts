@@ -76,7 +76,8 @@ export async function exportVideoReel(
   assets: RenderAssets,
   resolution: ExportResolution,
   fps: 30 | 60,
-  onProgress: (pct: number) => void
+  onProgress: (pct: number) => void,
+  preferServerMp4 = true
 ): Promise<{ filename: string; ext: string; width: number; height: number }> {
   const { width, height } = getExportDimensions(state.aspectRatio, resolution);
   const totalDuration = getTotalDuration(state);
@@ -149,7 +150,7 @@ export async function exportVideoReel(
 
       audioEngine.updateMixVolumes(state.music, state.voice, isSpeaking);
       drawFrame(ctx, state, Math.min(elapsed, totalDuration), width, height, assets);
-      onProgress(Math.min(99, Math.round((elapsed / totalDuration) * 100)));
+      onProgress(Math.min(95, Math.round((elapsed / totalDuration) * 95)));
 
       if (elapsed >= totalDuration) {
         resolve();
@@ -163,12 +164,33 @@ export async function exportVideoReel(
   audioEngine.stop();
   recorder.stop();
 
-  const blob = await completion;
+  let finalBlob = await completion;
+  let finalExt = ext;
+
+  if (preferServerMp4 && ext === "webm") {
+    try {
+      const res = await fetch("/api/export/mp4", {
+        method: "POST",
+        headers: { "Content-Type": "video/webm" },
+        body: finalBlob,
+      });
+      if (res.ok) {
+        const mp4Blob = await res.blob();
+        if (mp4Blob.size > 1000) {
+          finalBlob = mp4Blob;
+          finalExt = "mp4";
+        }
+      }
+    } catch {
+      // fallback silently to WebM
+    }
+  }
+
   onProgress(100);
 
   const slug = state.projectName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "cutframe";
-  const filename = `${slug}-${state.aspectRatio.replace(":", "x")}-${resolution}.${ext}`;
-  triggerDownload(blob, filename);
+  const filename = `${slug}-${state.aspectRatio.replace(":", "x")}-${resolution}.${finalExt}`;
+  triggerDownload(finalBlob, filename);
 
-  return { filename, ext, width, height };
+  return { filename, ext: finalExt, width, height };
 }

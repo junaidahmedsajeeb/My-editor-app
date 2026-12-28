@@ -35,16 +35,32 @@ const getAudioAiClient = () =>
   });
 
 const GEMINI_VOICES = new Set(["Kore", "Zephyr", "Puck", "Charon", "Fenrir"]);
-const FREE_NEURAL_VOICES = new Set([
-  "bn-BD-NabanitaNeural",
-  "bn-BD-PradeepNeural",
-  "bn-IN-TanishaaNeural",
-  "bn-IN-BashkarNeural",
-  "en-US-AriaNeural",
-  "en-US-GuyNeural",
-]);
+const VOICE_PERSONA_MAP: Record<string, { edgeVoice: string; rateOffset: number; pitchOffsetHz: number }> = {
+  "bn-bd-nabanita-luxe": { edgeVoice: "bn-BD-NabanitaNeural", rateOffset: -4, pitchOffsetHz: 0 },
+  "bn-bd-mim-creator": { edgeVoice: "bn-BD-NabanitaNeural", rateOffset: 8, pitchOffsetHz: 10 },
+  "bn-bd-tasnia-care": { edgeVoice: "bn-BD-NabanitaNeural", rateOffset: -2, pitchOffsetHz: 5 },
+  "bn-bd-pradeep-brand": { edgeVoice: "bn-BD-PradeepNeural", rateOffset: -6, pitchOffsetHz: -8 },
+  "bn-bd-rafi-promo": { edgeVoice: "bn-BD-PradeepNeural", rateOffset: 10, pitchOffsetHz: 6 },
+  "bn-bd-kabir-story": { edgeVoice: "bn-BD-PradeepNeural", rateOffset: -3, pitchOffsetHz: -3 },
+  "bn-BD-NabanitaNeural": { edgeVoice: "bn-BD-NabanitaNeural", rateOffset: 0, pitchOffsetHz: 0 },
+  "bn-BD-PradeepNeural": { edgeVoice: "bn-BD-PradeepNeural", rateOffset: 0, pitchOffsetHz: 0 },
+  "bn-IN-TanishaaNeural": { edgeVoice: "bn-IN-TanishaaNeural", rateOffset: 0, pitchOffsetHz: 0 },
+  "bn-IN-BashkarNeural": { edgeVoice: "bn-IN-BashkarNeural", rateOffset: 0, pitchOffsetHz: 0 },
+  "en-US-AriaNeural": { edgeVoice: "en-US-AriaNeural", rateOffset: 0, pitchOffsetHz: 0 },
+  "en-US-GuyNeural": { edgeVoice: "en-US-GuyNeural", rateOffset: 0, pitchOffsetHz: 0 },
+};
+
+function polishBanglaProsody(text: string): string {
+  // Insert natural breathing pauses around danda (।), bullets, and long clauses for smoother Dhaka delivery
+  return text
+    .replace(/।+/g, "। ")
+    .replace(/[·•—–]/g, ", ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 let cachedEdgeTtsBin: string | null | undefined;
+let cachedFfmpegBin: string | null | undefined;
 
 async function findEdgeTtsBinary(): Promise<string | null> {
   if (cachedEdgeTtsBin !== undefined) return cachedEdgeTtsBin;
@@ -59,6 +75,22 @@ async function findEdgeTtsBinary(): Promise<string | null> {
     }
   }
   cachedEdgeTtsBin = null;
+  return null;
+}
+
+async function findFfmpegBinary(): Promise<string | null> {
+  if (cachedFfmpegBin !== undefined) return cachedFfmpegBin;
+  const candidates = ["ffmpeg", "/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg"];
+  for (const bin of candidates) {
+    try {
+      await execFileAsync(bin, ["-version"], { timeout: 3000 });
+      cachedFfmpegBin = bin;
+      return bin;
+    } catch {
+      // try next
+    }
+  }
+  cachedFfmpegBin = null;
   return null;
 }
 
@@ -117,7 +149,7 @@ function buildSmartLocalPlan(input: {
       coverHeadline: cleanName,
       coverSubhead: offerLine,
       voiceoverScript: `${cleanName} — এখন বাংলাদেশে। আসল মান ও প্রিমিয়াম অভিজ্ঞতার সেরা পছন্দ। আপনার প্রতিদিনের ব্যবহারে আনুন নতুন পরিবর্তন। ${offerLine}।`,
-      voiceId: vibeKey.includes("street") || vibeKey.includes("bold") ? "bn-BD-PradeepNeural" : "bn-BD-NabanitaNeural",
+      voiceId: vibeKey.includes("street") || vibeKey.includes("bold") ? "bn-bd-pradeep-brand" : "bn-bd-nabanita-luxe",
       voiceToneStyle: "Warm, poised Bangladeshi Dhaka commercial voice",
       filterPreset,
       musicTrackId,
@@ -159,11 +191,12 @@ function extractErrorDetails(error: unknown): { status: number; message: string 
 }
 
 app.get("/api/health", async (_req, res) => {
-  const edgeTtsBin = await findEdgeTtsBinary();
+  const [edgeTtsBin, ffmpegBin] = await Promise.all([findEdgeTtsBinary(), findFfmpegBinary()]);
   res.json({
     ok: true,
     hasApiKey: hasGeminiKey(),
     hasEdgeTts: Boolean(edgeTtsBin),
+    hasFfmpeg: Boolean(ffmpegBin),
     mode: edgeTtsBin ? "self_hosted_free_neural" : hasGeminiKey() ? "gemini" : "browser_preview",
   });
 });
@@ -328,23 +361,26 @@ app.post("/api/ai/voiceover", async (req, res) => {
       return;
     }
 
-    const safeScript = script.trim().slice(0, 1400);
     const requestedVoice = String(voice);
+    const persona = VOICE_PERSONA_MAP[requestedVoice];
+    const safeScript = polishBanglaProsody(script).slice(0, 1400);
 
-    // 1. Free Self-Hosted Neural Voice (edge-tts — Bangladeshi Bangla & English, ZERO API key!)
-    if (FREE_NEURAL_VOICES.has(requestedVoice)) {
+    // 1. Free Self-Hosted Neural Voice (edge-tts — Bangladeshi Bangla personas & English, ZERO API key!)
+    if (persona) {
       const bin = await findEdgeTtsBinary();
       if (!bin) {
         res.status(503).json({
           error:
-            "Free local voice engine (edge-tts) is not installed on this host yet. Click 'Browser Voice Preview' below to hear it right away, or run the one-command installer on your Ubuntu server.",
+            "Free local voice engine (edge-tts) is not installed on this host yet. Click 'Instant Browser Voice Preview' below to hear it right away, or run the Ubuntu installer.",
           code: "EDGE_TTS_MISSING",
         });
         return;
       }
 
-      const clampedRate = Math.max(-35, Math.min(45, Math.round(Number(ratePct) || 0)));
-      const clampedPitch = Math.max(-50, Math.min(50, Math.round(Number(pitchHz) || 0)));
+      const rawRate = Number.isFinite(Number(ratePct)) ? Number(ratePct) : persona.rateOffset;
+      const rawPitch = Number.isFinite(Number(pitchHz)) ? Number(pitchHz) : persona.pitchOffsetHz;
+      const clampedRate = Math.max(-35, Math.min(45, Math.round(rawRate)));
+      const clampedPitch = Math.max(-50, Math.min(50, Math.round(rawPitch)));
       const rateArg = `${clampedRate >= 0 ? "+" : ""}${clampedRate}%`;
       const pitchArg = `${clampedPitch >= 0 ? "+" : ""}${clampedPitch}Hz`;
 
@@ -354,7 +390,7 @@ app.post("/api/ai/voiceover", async (req, res) => {
           bin,
           [
             "--voice",
-            requestedVoice,
+            persona.edgeVoice,
             "--text",
             safeScript,
             `--rate=${rateArg}`,
@@ -370,6 +406,7 @@ app.post("/api/ai/voiceover", async (req, res) => {
           audioBase64: mp3Buf.toString("base64"),
           mimeType: "audio/mpeg",
           voice: requestedVoice,
+          edgeVoice: persona.edgeVoice,
           engine: "edge_tts_free",
           toneStyle,
         });
@@ -427,6 +464,68 @@ app.post("/api/ai/voiceover", async (req, res) => {
     res.status(details.status).json({ error: details.message });
   }
 });
+
+// Fast H.264 MP4 transcode for universal Reels / TikTok / iPhone / WhatsApp playback (uses server FFmpeg)
+app.post(
+  "/api/export/mp4",
+  express.raw({ type: ["video/webm", "application/octet-stream"], limit: "160mb" }),
+  async (req, res) => {
+    const ffmpegBin = await findFfmpegBinary();
+    if (!ffmpegBin) {
+      res.status(503).json({ error: "FFmpeg is not available on this host." });
+      return;
+    }
+    const bodyBuf = req.body as Buffer;
+    if (!Buffer.isBuffer(bodyBuf) || bodyBuf.length < 100) {
+      res.status(400).json({ error: "Invalid video payload." });
+      return;
+    }
+
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const inPath = path.join(os.tmpdir(), `cutframe-in-${id}.webm`);
+    const outPath = path.join(os.tmpdir(), `cutframe-out-${id}.mp4`);
+
+    try {
+      await fs.promises.writeFile(inPath, bodyBuf);
+      await execFileAsync(
+        ffmpegBin,
+        [
+          "-y",
+          "-i",
+          inPath,
+          "-c:v",
+          "libx264",
+          "-preset",
+          "veryfast",
+          "-crf",
+          "20",
+          "-pix_fmt",
+          "yuv420p",
+          "-c:a",
+          "aac",
+          "-b:a",
+          "192k",
+          "-movflags",
+          "+faststart",
+          "-threads",
+          "4",
+          outPath,
+        ],
+        { timeout: 120000 }
+      );
+      const mp4Buf = await fs.promises.readFile(outPath);
+      res.setHeader("Content-Type", "video/mp4");
+      res.setHeader("Content-Disposition", 'attachment; filename="cutframe-reel.mp4"');
+      res.send(mp4Buf);
+    } catch (error) {
+      const details = extractErrorDetails(error);
+      res.status(details.status).json({ error: details.message });
+    } finally {
+      await fs.promises.unlink(inPath).catch(() => {});
+      await fs.promises.unlink(outPath).catch(() => {});
+    }
+  }
+);
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === "production";
