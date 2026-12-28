@@ -30,6 +30,11 @@ import type {
   FilterSettings,
   MusicTrackId,
   ServerSavedPreset,
+  StarDeliveryMode,
+  StarOutputFormat,
+  StarPronunciationEntry,
+  StarVoiceGenerationRecord,
+  StarVoiceProfile,
   SubtitleCue,
   TransitionType,
 } from "./types";
@@ -181,6 +186,12 @@ export default function App() {
   const [customAdPresets, setCustomAdPresets] = useState<AdPresetBundle[]>(() => loadCustomAdPresets());
   const [serverPresets, setServerPresets] = useState<ServerSavedPreset[]>([]);
   const [serverPresetBusy, setServerPresetBusy] = useState(false);
+  const [starVoiceProfile, setStarVoiceProfile] = useState<StarVoiceProfile | null>(null);
+  const [starVoiceHistory, setStarVoiceHistory] = useState<StarVoiceGenerationRecord[]>([]);
+  const [starVoiceDictionary, setStarVoiceDictionary] = useState<StarPronunciationEntry[]>([]);
+  const [starVoiceGenerating, setStarVoiceGenerating] = useState(false);
+  const [starVoiceAnalyzingProfile, setStarVoiceAnalyzingProfile] = useState(false);
+  const [starVoiceError, setStarVoiceError] = useState<string | null>(null);
   const [activePanel, setActivePanel] = useState<ActivePanel>("audio");
   const [selectedClipId, setSelectedClipId] = useState<string | null>(INITIAL_CLIPS[0].id);
   const [currentTime, setCurrentTime] = useState(0);
@@ -245,6 +256,16 @@ export default function App() {
       .catch(() => {
         // ignore startup offline fetch errors
       });
+    void Promise.all([
+      fetch("/api/voice/profile").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch("/api/voice/history").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch("/api/voice/dictionary").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([profRes, histRes, dictRes]) => {
+      if (!active) return;
+      if (profRes?.profile) setStarVoiceProfile(profRes.profile);
+      if (Array.isArray(histRes?.history)) setStarVoiceHistory(histRes.history);
+      if (Array.isArray(dictRes?.entries)) setStarVoiceDictionary(dictRes.entries);
+    });
     return () => {
       active = false;
     };
@@ -1167,6 +1188,7 @@ export default function App() {
     if (
       url.startsWith("/assets/") ||
       url.startsWith("/api/presets/media/") ||
+      url.startsWith("/api/voice/files/") ||
       url.startsWith("http://") ||
       url.startsWith("https://")
     ) {
@@ -1315,6 +1337,165 @@ export default function App() {
       showToast("Failed deleting server preset");
     } finally {
       setServerPresetBusy(false);
+    }
+  };
+
+  const handleApplyStarVoiceRecord = useCallback(
+    async (record: StarVoiceGenerationRecord) => {
+      if (!record.audio_url) return;
+      const coverDur = stateRef.current.brandKit.coverEnabled ? stateRef.current.brandKit.coverDuration : 0;
+      const isEnglish = record.detected_language === "en-US";
+      const nextVoice: EditorState["voice"] = {
+        ...stateRef.current.voice,
+        voiceId: "bn-bd-nabanita-luxe",
+        language: isEnglish ? "en-US" : "bn-BD",
+        engine: "gemini",
+        toneStyle: `${record.voice_profile} · ${record.detected_delivery_mode}`,
+        script: record.script || record.title,
+        audioUrl: record.audio_url,
+        audioBase64: null,
+        extractedPresetId: null,
+        masterPreset: "exact_original",
+        exactPassthrough: true,
+        warmth: 0,
+        presence: 0,
+        exciter: 0,
+        studioReverb: 0,
+        vocalDouble: 0,
+        deNoise: 0,
+        pitchSemitones: 0,
+        speed: 1.0,
+        autotune: {
+          enabled: false,
+          gender: "female",
+          scale: "commercial_pop",
+          retuneStrength: 0,
+          formantShift: 0,
+        },
+        startOffset: coverDur,
+        syncVideoToVoice: true,
+        enabled: true,
+      };
+      setState((prev) => ({
+        ...prev,
+        voice: nextVoice,
+      }));
+      showToast(`Placed ${record.voice_profile} (${record.duration.toFixed(1)}s) on timeline`);
+      if (nextVoice.livePreview !== false && !isPlaying && !muted) {
+        void audioEngine.startRealtimeVoiceAudition(nextVoice, 6000);
+      }
+      const envelope = await extractAudioEnvelope(record.audio_url);
+      if (envelope.length > 0) {
+        setState((prev) =>
+          prev.voice.audioUrl === record.audio_url
+            ? { ...prev, voice: { ...prev.voice, envelope } }
+            : prev
+        );
+      }
+    },
+    [isPlaying, muted, showToast]
+  );
+
+  const handleGenerateStarVoice = async (params: {
+    title: string;
+    script?: string;
+    language: string;
+    delivery_mode: StarDeliveryMode;
+    output_format: StarOutputFormat;
+  }) => {
+    setStarVoiceGenerating(true);
+    setStarVoiceError(null);
+    try {
+      const res = await fetch("/api/voice/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: params.title,
+          script: params.script,
+          language: params.language,
+          voice_profile: "STAR_MASTER_VOICE_V1",
+          delivery_mode: params.delivery_mode,
+          output_format: params.output_format,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.generation_status === "failed") {
+        throw new Error(data?.error || "Star Voice generation failed.");
+      }
+
+      const histRes = await fetch("/api/voice/history");
+      if (histRes.ok) {
+        const histData = await histRes.json();
+        if (Array.isArray(histData?.history)) {
+          setStarVoiceHistory(histData.history);
+          const created = histData.history.find((r: StarVoiceGenerationRecord) => r.request_id === data.request_id);
+          if (created) {
+            await handleApplyStarVoiceRecord(created);
+            return;
+          }
+        }
+      }
+
+      // Direct placement fallback if history fetch missed
+      await handleApplyStarVoiceRecord({
+        request_id: data.request_id,
+        created_at: new Date().toISOString(),
+        title: params.title,
+        script: params.script || params.title,
+        voice_profile: data.voice_profile || "STAR_MASTER_VOICE_V1",
+        tts_model: data.tts_model || "gemini-3.8-flash-tts",
+        tts_voice: data.tts_voice || "Kore",
+        detected_language: data.detected_language || "bn-BD",
+        detected_delivery_mode: data.detected_delivery_mode || "commercial",
+        output_format: params.output_format,
+        generation_status: "completed",
+        audio_url: data.audio_url,
+        wav_url: data.wav_url,
+        mp3_url: data.mp3_url,
+        duration: data.duration || 0,
+        chunks_count: data.chunks_count || 1,
+        cached: Boolean(data.cached),
+        quality_report: data.quality_report || null,
+      });
+    } catch (err) {
+      setStarVoiceError(err instanceof Error ? err.message : "Could not generate Star Voice narration.");
+    } finally {
+      setStarVoiceGenerating(false);
+    }
+  };
+
+  const handleReanalyzeStarProfile = async () => {
+    setStarVoiceAnalyzingProfile(true);
+    try {
+      const res = await fetch("/api/voice/profile/analyze", { method: "POST" });
+      const data = await res.json();
+      if (res.ok && data?.profile) {
+        setStarVoiceProfile(data.profile);
+        showToast("Re-analyzed 3 reference audio files for STAR_MASTER_VOICE_V1");
+      } else {
+        showToast(data?.error || "Could not re-analyze reference profile");
+      }
+    } catch {
+      showToast("Failed re-analyzing reference profile");
+    } finally {
+      setStarVoiceAnalyzingProfile(false);
+    }
+  };
+
+  const handleSaveStarDictionary = async (entries: StarPronunciationEntry[]) => {
+    setStarVoiceDictionary(entries);
+    try {
+      const res = await fetch("/api/voice/dictionary", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entries }),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data?.entries)) {
+        setStarVoiceDictionary(data.entries);
+      }
+    } catch {
+      showToast("Failed updating pronunciation dictionary");
     }
   };
 
@@ -1503,6 +1684,16 @@ export default function App() {
             onSavePresetToServer={handleSavePresetToServer}
             onLoadServerPreset={handleLoadServerPreset}
             onDeleteServerPreset={handleDeleteServerPreset}
+            starVoiceProfile={starVoiceProfile}
+            starVoiceHistory={starVoiceHistory}
+            starVoiceDictionary={starVoiceDictionary}
+            starVoiceGenerating={starVoiceGenerating}
+            starVoiceAnalyzingProfile={starVoiceAnalyzingProfile}
+            starVoiceError={starVoiceError}
+            onGenerateStarVoice={handleGenerateStarVoice}
+            onApplyStarVoiceRecord={(rec) => void handleApplyStarVoiceRecord(rec)}
+            onReanalyzeStarProfile={handleReanalyzeStarProfile}
+            onSaveStarDictionary={handleSaveStarDictionary}
             onUpdateBassEq={(patch: Partial<BassEqSettings>) =>
               setState((prev) => ({ ...prev, bassEq: { ...prev.bassEq, ...patch } }))
             }
@@ -1793,6 +1984,16 @@ export default function App() {
                   onSavePresetToServer={handleSavePresetToServer}
                   onLoadServerPreset={handleLoadServerPreset}
                   onDeleteServerPreset={handleDeleteServerPreset}
+                  starVoiceProfile={starVoiceProfile}
+                  starVoiceHistory={starVoiceHistory}
+                  starVoiceDictionary={starVoiceDictionary}
+                  starVoiceGenerating={starVoiceGenerating}
+                  starVoiceAnalyzingProfile={starVoiceAnalyzingProfile}
+                  starVoiceError={starVoiceError}
+                  onGenerateStarVoice={handleGenerateStarVoice}
+                  onApplyStarVoiceRecord={(rec) => void handleApplyStarVoiceRecord(rec)}
+                  onReanalyzeStarProfile={handleReanalyzeStarProfile}
+                  onSaveStarDictionary={handleSaveStarDictionary}
                   onUpdateBassEq={(patch: Partial<BassEqSettings>) =>
                     setState((prev) => ({ ...prev, bassEq: { ...prev.bassEq, ...patch } }))
                   }

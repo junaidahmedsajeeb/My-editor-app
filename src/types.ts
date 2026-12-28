@@ -313,6 +313,75 @@ export interface ServerSavedPreset {
   state: EditorState;
 }
 
+export type StarDeliveryMode =
+  | "auto"
+  | "commercial"
+  | "storytelling"
+  | "informational"
+  | "announcement";
+
+export type StarOutputFormat = "wav" | "mp3";
+
+export interface StarPronunciationEntry {
+  id: string;
+  term: string;
+  pronunciation: string;
+  scope: "all" | "bn" | "en";
+  enabled: boolean;
+}
+
+export interface StarQualityReport {
+  passed: boolean;
+  chunksExpected: number;
+  chunksGenerated: number;
+  scriptCoverageRatio: number;
+  missingSentences: string[];
+  duplicatedSentences: number;
+  durationSec: number;
+  meanVolumeDb: number;
+  maxVolumeDb: number;
+  clippingDetected: boolean;
+  unexpectedSilenceGaps: number;
+  warnings: string[];
+}
+
+export interface StarVoiceGenerationRecord {
+  request_id: string;
+  created_at: string;
+  title: string;
+  script: string;
+  voice_profile: string;
+  tts_model: string;
+  tts_voice: string;
+  detected_language: "bn-BD" | "en-US" | "mixed" | "banglish";
+  detected_delivery_mode: Exclude<StarDeliveryMode, "auto">;
+  output_format: StarOutputFormat;
+  generation_status: "queued" | "processing" | "completed" | "failed";
+  audio_url: string | null;
+  wav_url: string | null;
+  mp3_url: string | null;
+  duration: number;
+  chunks_count: number;
+  cached: boolean;
+  quality_report: StarQualityReport | null;
+  error?: string;
+}
+
+export interface StarVoiceProfile {
+  profileId: string;
+  version: number;
+  locked: boolean;
+  analyzedAt: string;
+  analysisMethod: string;
+  voiceCloningSupported: boolean;
+  capabilityNote: string;
+  ttsModel: string;
+  ttsVoice: string;
+  referenceFiles: string[];
+  commonCharacteristics: Record<string, string>;
+  masterVoiceDesignStyle: string;
+}
+
 export interface EditorState {
   projectName: string;
   aspectRatio: AspectRatio;

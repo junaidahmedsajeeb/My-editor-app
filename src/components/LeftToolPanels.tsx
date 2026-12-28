@@ -37,6 +37,11 @@ import type {
   LogoPosition,
   MusicTrackId,
   ServerSavedPreset,
+  StarDeliveryMode,
+  StarOutputFormat,
+  StarPronunciationEntry,
+  StarVoiceGenerationRecord,
+  StarVoiceProfile,
   SubtitleCue,
   TransitionType,
   VoiceMasterPresetId,
@@ -108,6 +113,22 @@ interface LeftToolPanelsProps {
   onSavePresetToServer: (name: string) => Promise<void>;
   onLoadServerPreset: (preset: ServerSavedPreset) => void;
   onDeleteServerPreset: (id: string) => Promise<void>;
+  starVoiceProfile: StarVoiceProfile | null;
+  starVoiceHistory: StarVoiceGenerationRecord[];
+  starVoiceDictionary: StarPronunciationEntry[];
+  starVoiceGenerating: boolean;
+  starVoiceAnalyzingProfile: boolean;
+  starVoiceError: string | null;
+  onGenerateStarVoice: (params: {
+    title: string;
+    script?: string;
+    language: string;
+    delivery_mode: StarDeliveryMode;
+    output_format: StarOutputFormat;
+  }) => Promise<void>;
+  onApplyStarVoiceRecord: (record: StarVoiceGenerationRecord) => void;
+  onReanalyzeStarProfile: () => Promise<void>;
+  onSaveStarDictionary: (entries: StarPronunciationEntry[]) => Promise<void>;
   onUpdateBassEq: (patch: Partial<BassEqSettings>) => void;
   onUpdateSubtitles: (cues: SubtitleCue[]) => void;
   onUpdateSubtitleSettings: (patch: Partial<EditorState["subtitleSettings"]>) => void;
@@ -162,6 +183,14 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
   const [customAdPresetName, setCustomAdPresetName] = useState("");
   const [serverPresetName, setServerPresetName] = useState("");
   const [recordingSample, setRecordingSample] = useState(false);
+  const [starTitle, setStarTitle] = useState("");
+  const [starScript, setStarScript] = useState("");
+  const [starLanguage, setStarLanguage] = useState("auto");
+  const [starDeliveryMode, setStarDeliveryMode] = useState<StarDeliveryMode>("auto");
+  const [starOutputFormat, setStarOutputFormat] = useState<StarOutputFormat>("mp3");
+  const [showStarDetails, setShowStarDetails] = useState(false);
+  const [newDictTerm, setNewDictTerm] = useState("");
+  const [newDictPron, setNewDictPron] = useState("");
 
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
@@ -771,6 +800,292 @@ export function LeftToolPanels(props: LeftToolPanelsProps) {
 
         {audioTab === "voice" ? (
           <div className="space-y-4">
+            {/* STAR MASTER VOICE V1 ENGINE */}
+            <div className="p-3 rounded-lg bg-[#0C0D10] border border-[#FF5C35]/50 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#FF8A6B]" />
+                  STAR MASTER VOICE V1
+                </span>
+                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-[#FF5C35]/15 text-[#FF8A6B]">
+                  {props.starVoiceProfile?.ttsVoice ?? "Kore"} · Locked
+                </span>
+              </div>
+              <p className="text-[10px] text-[#8E95A2] leading-snug">
+                Server-side studio narration tuned from your 3 reference voices. Unlimited length, Bangla/English/Banglish auto-detect &amp; QC mastering.
+              </p>
+
+              <div className="space-y-1.5">
+                <input
+                  type="text"
+                  value={starTitle}
+                  onChange={(e) => setStarTitle(e.target.value)}
+                  placeholder={`Video title (or leave blank to use "${state.projectName}")`}
+                  className="w-full px-2.5 py-1.5 rounded-md bg-[#13151B] border border-white/12 text-xs text-white placeholder:text-[#6E7685]"
+                />
+                <textarea
+                  rows={3}
+                  value={starScript}
+                  onChange={(e) => setStarScript(e.target.value)}
+                  placeholder="Optional full script (unlimited duration — narrated verbatim without cutting any sentence)..."
+                  className="w-full px-2.5 py-1.5 rounded-md bg-[#13151B] border border-white/12 text-xs text-white placeholder:text-[#6E7685] leading-relaxed resize-y"
+                  style={{ fontFamily: '"Hind Siliguri", "Plus Jakarta Sans", sans-serif' }}
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                <select
+                  value={starLanguage}
+                  onChange={(e) => setStarLanguage(e.target.value)}
+                  aria-label="Star Voice language"
+                  className="px-2 py-1.5 rounded bg-[#13151B] border border-white/12 text-[10px] text-white"
+                >
+                  <option value="auto">Auto Lang</option>
+                  <option value="bn-BD">Bangla (BD)</option>
+                  <option value="mixed">Mixed BN+EN</option>
+                  <option value="banglish">Banglish</option>
+                  <option value="en-US">English</option>
+                </select>
+                <select
+                  value={starDeliveryMode}
+                  onChange={(e) => setStarDeliveryMode(e.target.value as StarDeliveryMode)}
+                  aria-label="Star Voice delivery mode"
+                  className="px-2 py-1.5 rounded bg-[#13151B] border border-white/12 text-[10px] text-white"
+                >
+                  <option value="auto">Auto Tone</option>
+                  <option value="commercial">Ad Promo</option>
+                  <option value="storytelling">Storytelling</option>
+                  <option value="informational">Info</option>
+                  <option value="announcement">IVR / Notice</option>
+                </select>
+                <select
+                  value={starOutputFormat}
+                  onChange={(e) => setStarOutputFormat(e.target.value as StarOutputFormat)}
+                  aria-label="Star Voice output format"
+                  className="px-2 py-1.5 rounded bg-[#13151B] border border-white/12 text-[10px] text-white font-mono"
+                >
+                  <option value="mp3">MP3</option>
+                  <option value="wav">WAV</option>
+                </select>
+              </div>
+
+              {props.starVoiceError && (
+                <div className="text-[10px] text-[#FCA5A5] bg-red-950/40 border border-red-500/30 rounded px-2 py-1.5">
+                  {props.starVoiceError}
+                </div>
+              )}
+
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  disabled={props.starVoiceGenerating}
+                  onClick={() =>
+                    void props.onGenerateStarVoice({
+                      title: starTitle.trim() || state.projectName,
+                      script: starScript.trim() || undefined,
+                      language: starLanguage,
+                      delivery_mode: starDeliveryMode,
+                      output_format: starOutputFormat,
+                    })
+                  }
+                  className="flex-1 py-2 px-2.5 rounded-md bg-[#FF5C35] hover:bg-[#E84D28] disabled:opacity-60 text-[11px] font-semibold text-white flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  {props.starVoiceGenerating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {props.starVoiceGenerating ? "Synthesizing..." : "Generate Star Narration"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStarScript(state.voice.script)}
+                  title="Copy active editor script into Star Voice"
+                  className="px-2 py-2 rounded-md bg-white/8 hover:bg-white/14 text-[10px] text-[#D1D5DB] whitespace-nowrap"
+                >
+                  Use Script
+                </button>
+              </div>
+
+              {/* Latest completed Star Voice result / downloads */}
+              {props.starVoiceHistory[0] && props.starVoiceHistory[0].generation_status === "completed" && (
+                <div className="p-2 rounded bg-[#13151B] border border-white/10 space-y-1.5 text-[10px]">
+                  <div className="flex items-center justify-between text-[#D1D5DB]">
+                    <span className="font-mono text-[#15C2B8]">
+                      {props.starVoiceHistory[0].duration.toFixed(1)}s · {props.starVoiceHistory[0].detected_language} · {props.starVoiceHistory[0].detected_delivery_mode}
+                    </span>
+                    <span className="text-[9px] text-[#8E95A2]">
+                      {props.starVoiceHistory[0].quality_report?.passed ? "QC Verified" : "Ready"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => props.onApplyStarVoiceRecord(props.starVoiceHistory[0])}
+                      className="flex-1 py-1 px-2 rounded bg-[#15C2B8]/20 hover:bg-[#15C2B8]/30 border border-[#15C2B8]/40 text-white font-medium"
+                    >
+                      Place on Timeline
+                    </button>
+                    {props.starVoiceHistory[0].wav_url && (
+                      <a
+                        href={`${props.starVoiceHistory[0].wav_url}?download=1`}
+                        className="px-2 py-1 rounded bg-white/8 hover:bg-white/14 text-[#E5E7EB] font-mono"
+                      >
+                        WAV
+                      </a>
+                    )}
+                    {props.starVoiceHistory[0].mp3_url && (
+                      <a
+                        href={`${props.starVoiceHistory[0].mp3_url}?download=1`}
+                        className="px-2 py-1 rounded bg-white/8 hover:bg-white/14 text-[#E5E7EB] font-mono"
+                      >
+                        MP3
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Profile Inspector, Dictionary & Recent History */}
+              <button
+                type="button"
+                onClick={() => setShowStarDetails((v) => !v)}
+                className="w-full py-1 text-[10px] text-[#A3AAB7] hover:text-white flex items-center justify-between border-t border-white/8 pt-1.5"
+              >
+                <span>Master Profile, Pronunciation Dictionary &amp; History ({props.starVoiceHistory.length})</span>
+                <span>{showStarDetails ? "Hide" : "Show"}</span>
+              </button>
+
+              {showStarDetails && (
+                <div className="space-y-2.5 pt-1 border-t border-white/8 text-[10px]">
+                  {props.starVoiceProfile && (
+                    <div className="p-2 rounded bg-[#13151B] border border-white/8 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-white">
+                          {props.starVoiceProfile.profileId} ({props.starVoiceProfile.ttsModel})
+                        </span>
+                        <button
+                          type="button"
+                          disabled={props.starVoiceAnalyzingProfile}
+                          onClick={() => void props.onReanalyzeStarProfile()}
+                          className="text-[#15C2B8] hover:underline flex items-center gap-1 disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-2.5 h-2.5 ${props.starVoiceAnalyzingProfile ? "animate-spin" : ""}`} />
+                          Re-Analyze 3 Refs
+                        </button>
+                      </div>
+                      <p className="text-[9px] text-[#9CA3AF] leading-snug">
+                        {props.starVoiceProfile.capabilityNote}
+                      </p>
+                      <div className="text-[9px] text-[#CBD1DB] space-y-0.5 pt-1">
+                        <div>• Pitch: {props.starVoiceProfile.commonCharacteristics.vocalPitchAndVariation}</div>
+                        <div>• Rhythm: {props.starVoiceProfile.commonCharacteristics.speakingSpeedAndRhythm}</div>
+                        <div>• Delivery: {props.starVoiceProfile.commonCharacteristics.sentenceEndingDelivery}</div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Custom Pronunciation Dictionary */}
+                  <div className="space-y-1">
+                    <div className="font-semibold text-[#CBD1DB]">Pronunciation Dictionary</div>
+                    <div className="flex gap-1">
+                      <input
+                        type="text"
+                        value={newDictTerm}
+                        onChange={(e) => setNewDictTerm(e.target.value)}
+                        placeholder="Word/Brand"
+                        className="w-1/2 px-1.5 py-1 rounded bg-[#13151B] border border-white/12 text-[10px] text-white"
+                      />
+                      <input
+                        type="text"
+                        value={newDictPron}
+                        onChange={(e) => setNewDictPron(e.target.value)}
+                        placeholder="Spoken form"
+                        className="w-1/2 px-1.5 py-1 rounded bg-[#13151B] border border-white/12 text-[10px] text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newDictTerm.trim() || !newDictPron.trim()) return;
+                          const next: StarPronunciationEntry[] = [
+                            ...props.starVoiceDictionary,
+                            {
+                              id: `dict-${Date.now()}`,
+                              term: newDictTerm.trim(),
+                              pronunciation: newDictPron.trim(),
+                              scope: "all",
+                              enabled: true,
+                            },
+                          ];
+                          void props.onSaveStarDictionary(next);
+                          setNewDictTerm("");
+                          setNewDictPron("");
+                        }}
+                        className="px-2 py-1 rounded bg-[#FF5C35] text-white font-semibold"
+                      >
+                        Add
+                      </button>
+                    </div>
+                    <div className="space-y-1 max-h-[85px] overflow-y-auto studio-scroll">
+                      {props.starVoiceDictionary.map((entry) => (
+                        <div key={entry.id} className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded bg-white/4">
+                          <label className="flex items-center gap-1.5 min-w-0 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={entry.enabled}
+                              onChange={(e) =>
+                                void props.onSaveStarDictionary(
+                                  props.starVoiceDictionary.map((d) =>
+                                    d.id === entry.id ? { ...d, enabled: e.target.checked } : d
+                                  )
+                                )
+                              }
+                              className="accent-[#15C2B8]"
+                            />
+                            <span className="truncate text-[#E5E7EB]">
+                              {entry.term} → {entry.pronunciation}
+                            </span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void props.onSaveStarDictionary(
+                                props.starVoiceDictionary.filter((d) => d.id !== entry.id)
+                              )
+                            }
+                            aria-label="Remove dictionary entry"
+                            className="text-[#6E7685] hover:text-red-400"
+                          >
+                            <Trash2 className="w-2.5 h-2.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Generation History */}
+                  {props.starVoiceHistory.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="font-semibold text-[#CBD1DB]">Recent Star Voice History</div>
+                      <div className="space-y-1 max-h-[100px] overflow-y-auto studio-scroll">
+                        {props.starVoiceHistory.slice(0, 8).map((rec) => (
+                          <div key={rec.request_id} className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={rec.generation_status !== "completed" || !rec.audio_url}
+                              onClick={() => props.onApplyStarVoiceRecord(rec)}
+                              className="flex-1 min-w-0 px-2 py-1 rounded bg-white/5 hover:bg-white/12 text-left disabled:opacity-50"
+                            >
+                              <div className="truncate text-white font-medium">{rec.title}</div>
+                              <div className="text-[9px] text-[#8E95A2] truncate">
+                                {rec.duration.toFixed(1)}s · {rec.detected_language} · {rec.chunks_count} chunk(s) · {rec.generation_status}
+                              </div>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* DEFAULT EXACT EXTRACTED AUDIO PRESETS */}
             <div className="p-3 rounded-lg bg-[#0C0D10] border border-[#15C2B8]/45 space-y-2.5">
               <div className="flex items-center justify-between gap-2">

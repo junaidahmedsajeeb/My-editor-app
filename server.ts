@@ -7,6 +7,17 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
+import {
+  analyzeReferenceVoices,
+  generateStarVoice,
+  getPronunciationDictionary,
+  getStarVoiceHistory,
+  getStarVoiceStatus,
+  resolveStarVoiceFile,
+  savePronunciationDictionary,
+  type StarDeliveryMode,
+  type StarOutputFormat,
+} from "./server/starVoiceEngine.ts";
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -370,6 +381,160 @@ app.get("/api/presets/media/:filename", async (req, res) => {
   } catch (error) {
     const details = extractErrorDetails(error);
     res.status(details.status).json({ error: details.message });
+  }
+});
+
+// STAR VOICE ENGINE (STAR_MASTER_VOICE_V1) API
+app.get("/api/voice/profile", async (_req, res) => {
+  try {
+    const profile = await analyzeReferenceVoices(false);
+    res.json({ ok: true, profile });
+  } catch (error) {
+    const details = extractErrorDetails(error);
+    res.status(details.status).json({ error: details.message });
+  }
+});
+
+app.post("/api/voice/profile/analyze", async (_req, res) => {
+  try {
+    const profile = await analyzeReferenceVoices(true);
+    res.json({ ok: true, profile });
+  } catch (error) {
+    const details = extractErrorDetails(error);
+    res.status(details.status).json({ error: details.message });
+  }
+});
+
+app.get("/api/voice/history", async (_req, res) => {
+  try {
+    const history = await getStarVoiceHistory();
+    res.json({ ok: true, history });
+  } catch (error) {
+    const details = extractErrorDetails(error);
+    res.status(details.status).json({ error: details.message });
+  }
+});
+
+app.get("/api/voice/status/:requestId", async (req, res) => {
+  try {
+    const requestId = String(req.params.requestId || "").trim();
+    if (!/^star-req-[a-zA-Z0-9_-]{4,60}$/.test(requestId)) {
+      res.status(400).json({ error: "Invalid request_id format." });
+      return;
+    }
+    const record = await getStarVoiceStatus(requestId);
+    if (!record) {
+      res.status(404).json({ error: "Generation request not found." });
+      return;
+    }
+    res.json({ ok: true, record });
+  } catch (error) {
+    const details = extractErrorDetails(error);
+    res.status(details.status).json({ error: details.message });
+  }
+});
+
+app.get("/api/voice/dictionary", async (_req, res) => {
+  try {
+    const entries = await getPronunciationDictionary();
+    res.json({ ok: true, entries });
+  } catch (error) {
+    const details = extractErrorDetails(error);
+    res.status(details.status).json({ error: details.message });
+  }
+});
+
+app.put("/api/voice/dictionary", async (req, res) => {
+  try {
+    const entries = req.body?.entries;
+    if (!Array.isArray(entries)) {
+      res.status(400).json({ error: "entries array is required." });
+      return;
+    }
+    const saved = await savePronunciationDictionary(entries);
+    res.json({ ok: true, entries: saved });
+  } catch (error) {
+    const details = extractErrorDetails(error);
+    res.status(details.status).json({ error: details.message });
+  }
+});
+
+app.get("/api/voice/files/:filename", async (req, res) => {
+  try {
+    const file = await resolveStarVoiceFile(String(req.params.filename || ""));
+    if (!file) {
+      res.status(404).json({ error: "Voice output file not found." });
+      return;
+    }
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Type", file.mime);
+    if (req.query.download === "1") {
+      res.setHeader("Content-Disposition", `attachment; filename="${path.basename(file.resolved)}"`);
+    }
+    res.sendFile(file.resolved);
+  } catch (error) {
+    const details = extractErrorDetails(error);
+    res.status(details.status).json({ error: details.message });
+  }
+});
+
+app.post("/api/voice/generate", async (req, res) => {
+  try {
+    const {
+      title = "",
+      script = "",
+      language = "auto",
+      voice_profile = "STAR_MASTER_VOICE_V1",
+      delivery_mode = "auto",
+      output_format = "mp3",
+      bypassCache = false,
+    } = req.body ?? {};
+
+    const cleanTitle = typeof title === "string" ? title.trim() : "";
+    const cleanScript = typeof script === "string" ? script.trim() : "";
+    if (!cleanTitle && !cleanScript) {
+      res.status(400).json({ error: "Please provide a video title or script." });
+      return;
+    }
+
+    const allowedModes = new Set(["auto", "commercial", "storytelling", "informational", "announcement"]);
+    const resolvedMode: StarDeliveryMode = allowedModes.has(String(delivery_mode))
+      ? (String(delivery_mode) as StarDeliveryMode)
+      : "auto";
+    const resolvedFormat: StarOutputFormat = output_format === "wav" ? "wav" : "mp3";
+
+    const record = await generateStarVoice({
+      title: cleanTitle,
+      script: cleanScript || undefined,
+      language: String(language || "auto"),
+      voice_profile: String(voice_profile || "STAR_MASTER_VOICE_V1"),
+      delivery_mode: resolvedMode,
+      output_format: resolvedFormat,
+      bypassCache: Boolean(bypassCache),
+    });
+
+    res.json({
+      audio_url: record.audio_url,
+      wav_url: record.wav_url,
+      mp3_url: record.mp3_url,
+      duration: record.duration,
+      voice_profile: record.voice_profile,
+      generation_status: record.generation_status,
+      request_id: record.request_id,
+      detected_language: record.detected_language,
+      detected_delivery_mode: record.detected_delivery_mode,
+      tts_model: record.tts_model,
+      tts_voice: record.tts_voice,
+      chunks_count: record.chunks_count,
+      cached: record.cached,
+      quality_report: record.quality_report,
+    });
+  } catch (error) {
+    const details = extractErrorDetails(error);
+    res.status(details.status).json({
+      error: details.message,
+      generation_status: "failed",
+    });
   }
 });
 
